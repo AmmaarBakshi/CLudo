@@ -416,7 +416,8 @@ static void save_fields(Doc *d, SaveGame *s)
 static int save_ok(const SaveGame *s)
 {
     int c;
-    if (!ludo_valid(&s->game))
+    /* There is nothing left to play in a finished game. */
+    if (!ludo_valid(&s->game) || s->game.phase == LUDO_PH_OVER)
         return 0;
     for (c = 0; c < LUDO_SEATS; c++) {
         int kind = s->seat[c].kind;
