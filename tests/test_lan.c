@@ -512,7 +512,10 @@ static void a_dropped_player_comes_back(void)
     lan_host_sync(host, 1, &g);
     CHECK(client_sees(0, LAN_WELCOME));
     CHECK_INT(ev.seat, 1);
-    CHECK(client_sees(0, LAN_START));
+    pump(5);
+    while (lan_client_event(client[0], &ev) && ev.type != LAN_START)
+        CHECK_INT(ev.type, LAN_LOBBY);
+    CHECK_INT(ev.type, LAN_START);
     CHECK_INT(ludo_hash(&ev.game), ludo_hash(&g));
     CHECK_INT(lan_client_state(client[0]), LAN_IN_GAME);
 
