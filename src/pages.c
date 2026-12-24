@@ -95,8 +95,8 @@ static void draw_swatches(int x, int y)
 {
     int i;
     for (i = 0; i < LUDO_SEATS; i++) {
-        scr_text(x + i * 9, y, app.t->seat[i], app.t->panel, 0, "██");
-        scr_text(x + i * 9 + 3, y, app.t->seat_light[i], app.t->panel, 0,
+        scr_text(x + i * 11, y, app.t->seat[i], app.t->panel, 0, "██");
+        scr_text(x + i * 11 + 3, y, app.t->seat_light[i], app.t->panel, 0,
                  ludo_color_name[i]);
     }
 }

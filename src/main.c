@@ -195,7 +195,7 @@ static void draw_menu(Form *f)
     ui_shadow(t, box);
     ui_box(t, box, NULL, t->edge);
     form_draw(t, f, (Rect){box.x + 1, box.y + 1, w - 2, rows}, 1);
-    ui_center(all, box.y + box.h, t->dim, COL_KEEP, 0,
+    ui_center(all, box.y + box.h + 1, t->dim, COL_KEEP, 0,
               "↑↓ select   Enter open   v" CLUDO_VERSION);
 }
 

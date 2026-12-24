@@ -199,7 +199,6 @@ static void draw_setup(void *ctx)
     app_backdrop(NULL);
     seat_rows(&s->side[0], s->lobby, s->lan);
     form_begin(&s->side[1]);
-    form_add(&s->side[1], ROW_HEAD, 0, "Rules", NULL);
     rules_add_rows(&s->side[1], &s->lobby->rules);
 
     left = all;
@@ -213,9 +212,9 @@ static void draw_setup(void *ctx)
     for (i = 0; i < 2; i++) {
         Rect in = i ? right : left;
         in.x += 1;
-        in.y += 1;
+        in.y += 2;
         in.w -= 2;
-        in.h -= 2;
+        in.h -= 3;
         form_draw(t, &s->side[i], in, s->focus == i);
     }
     sel = form_selected(&s->side[s->focus]);

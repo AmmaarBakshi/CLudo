@@ -54,18 +54,20 @@ static void draw_value(const Theme *t, const Row *r, Rect line, int sel,
                        Color bg)
 {
     int right = line.x + line.w - 1;
+    /* The selection bar is bright, so everything on it uses its own ink. */
+    Color text = sel ? t->sel_fg : t->text;
+    Color soft = sel ? col_mix(t->sel_fg, t->sel_bg, 18) : t->dim;
+    uint8_t attr = sel ? ATTR_BOLD : 0;
     if (r->kind == ROW_TOGGLE) {
-        ui_right(right, line.y, r->on ? t->good : t->dim, bg, 0,
-                 r->on ? "● on " : "○ off");
+        ui_right(right, line.y, sel ? text : r->on ? t->good : t->dim, bg,
+                 attr, r->on ? "● on " : "○ off");
     } else if (r->kind == ROW_CHOICE) {
         int w = text_width(r->value);
-        Color arrow = sel ? t->accent : t->dim;
-        ui_right(right, line.y, arrow, bg, 0, "▸");
-        ui_right(right - 2, line.y, t->text, bg, sel ? ATTR_BOLD : 0,
-                 r->value);
-        scr_text(right - 4 - w, line.y, arrow, bg, 0, "◂");
+        ui_right(right, line.y, soft, bg, attr, "▸");
+        ui_right(right - 2, line.y, text, bg, attr, r->value);
+        scr_text(right - 4 - w, line.y, soft, bg, attr, "◂");
     } else if (r->value[0]) {
-        ui_right(right, line.y, r->kind == ROW_TEXT ? t->text : t->dim, bg, 0,
+        ui_right(right, line.y, r->kind == ROW_TEXT ? text : soft, bg, 0,
                  r->value);
     }
 }
