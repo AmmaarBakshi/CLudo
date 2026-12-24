@@ -105,7 +105,7 @@ static void pass_time(unsigned ms)
         net_skip_ms(500);
         pump_once();
         pump_once();
-        pump(1);
+        pump(3); /* what was just sent needs a little real time to arrive */
     }
 }
 
@@ -634,6 +634,7 @@ static void slow_applications_lose_nothing(void)
 static void silence_ends_a_connection(void)
 {
     LanClient *frozen;
+    int i;
     set_up();
     CHECK_INT(join(0, "Ada", 1), 1);
     CHECK_INT(join(1, "Bob", 2), 2);
@@ -646,8 +647,13 @@ static void silence_ends_a_connection(void)
     CHECK(host_sees(LAN_LEFT));
     CHECK_INT(ev.seat, 1);
     CHECK_INT(lan_client_state(client[1]), LAN_IN_LOBBY);
+    /* A jump of our clock between ping and pong spoils the measurement. */
+    for (i = 0; i < 10 && lan_client_ping_ms(client[1]) >= 500; i++) {
+        pass_time(2000);
+        pump(20);
+    }
     CHECK(lan_client_ping_ms(client[1]) >= 0);
-    CHECK(lan_client_ping_ms(client[1]) < 1000);
+    CHECK(lan_client_ping_ms(client[1]) < 500);
     lan_client_close(frozen);
 
     /* Now the host freezes. */
