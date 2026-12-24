@@ -700,7 +700,9 @@ static void draw_single(int row, int col, const Piece *p, const Skin *s,
         set_glyph(x + 1, y, label, s->ink, ATTR_BOLD);
         set_glyph(x + 2, y, 0x258C, s->body, 0);
     } else if (cv.ch == 2) {
-        disc(x + 2, y * 2 + 2, 2, s->body, 100);
+        int rim = contrast_of(row, col) == BLACK; /* on a light square */
+        disc(x + 2, y * 2 + 2, 2, rim ? s->edge : s->body, 100);
+        disc(x + 2, y * 2 + 2, rim ? 1.8 : 2, s->body, 100);
         shade_ball(x, y * 2, s);
         if (label != ' ') {
             plate(x + 3, y, 1, 1, badge);
