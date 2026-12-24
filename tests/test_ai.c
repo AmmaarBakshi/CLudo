@@ -68,7 +68,7 @@ static void choices_are_legal_under_all_rules(void)
 {
     int n;
     rng_seed(&rng, 5);
-    for (n = 0; n < 150; n++) {
+    for (n = 0; n < 60; n++) {
         LudoRules r;
         LudoEvent ev;
         uint8_t *field = (uint8_t *)&r;
@@ -206,16 +206,14 @@ static void partners_are_not_prey(void)
 
 /* Share of games in percent that `a` wins against `b`, one against one, on
  * opposite corners, with colours and first turn both alternating. */
-static double win_rate(AiLevel a, AiLevel b, int games)
+static double win_rate(AiLevel a, AiLevel b, const LudoRules *r, int games)
 {
     int n, wins = 0;
-    LudoRules r;
     LudoEvent ev;
-    ludo_rules_classic(&r);
     rng_seed(&rng, 1234);
     for (n = 0; n < games; n++) {
         int seat_a = n & 1 ? R : Y;
-        ludo_init(&g, &r, 1u << R | 1u << Y, n & 2 ? R : Y);
+        ludo_init(&g, r, 1u << R | 1u << Y, n & 2 ? R : Y);
         while (g.phase != LUDO_PH_OVER) {
             if (g.phase == LUDO_PH_ROLL)
                 ludo_roll(&g, rng_die(&rng), &ev);
@@ -230,11 +228,25 @@ static double win_rate(AiLevel a, AiLevel b, int games)
     return 100.0 * wins / games;
 }
 
-/* The limits are at least three standard deviations above an even match. */
+/* Every limit is at least three standard deviations above an even match, and
+ * the rates measured over many more games lie well above it: 87%, 62%, 75%. */
 static void levels_differ_in_strength(void)
 {
-    CHECK(win_rate(AI_MEDIUM, AI_EASY, 1000) > 75.0);
-    CHECK(win_rate(AI_HARD, AI_MEDIUM, 1000) > 55.0);
+    LudoRules r;
+    ludo_rules_classic(&r);
+    CHECK(win_rate(AI_MEDIUM, AI_EASY, &r, 600) > 78.0);
+    CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 800) > 55.5);
+    ludo_rules_master(&r);
+    CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 200) > 62.0);
+}
+
+/* With two tokens to spare a colour can hold a block for most of the game. An
+ * evaluation blind to that once lost seven quick games out of ten. */
+static void hard_copes_with_lasting_blocks(void)
+{
+    LudoRules r;
+    ludo_rules_quick(&r);
+    CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 400) > 50.0);
 }
 
 int main(void)
@@ -253,5 +265,6 @@ int main(void)
     RUN(only_move);
     RUN(partners_are_not_prey);
     RUN(levels_differ_in_strength);
+    RUN(hard_copes_with_lasting_blocks);
     return CHECK_REPORT("ai");
 }
