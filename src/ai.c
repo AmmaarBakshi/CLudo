@@ -115,6 +115,7 @@ static int choose_medium(const LudoGame *g, Rng *rng)
 typedef struct {
     uint64_t first[LUDO_SEATS][7];  /* with this roll                      */
     uint64_t second[LUDO_SEATS][7]; /* with this roll after an opening six */
+    uint64_t any[LUDO_SEATS];       /* all of the above together           */
     int block_at[LUDO_SEATS][LUDO_TOKENS]; /* steps to it, 0 = none near   */
 } Reach;
 
@@ -156,18 +157,21 @@ static uint64_t squares_blocked_by(const LudoGame *g, int color)
 static void add_reach(const LudoGame *g, int color, int token,
                       uint64_t closed, Reach *r)
 {
+    int start = ludo_track_index(color, 0);
     int pos = g->pos[color][token], step = 1;
     if (pos == LUDO_YARD) {
         pos = 0;
-        r->first[color][6] |= track_bit(color, 0);
+        r->first[color][6] |= UINT64_C(1) << start;
         if (g->rules.release_on_one)
-            r->first[color][1] |= track_bit(color, 0);
+            r->first[color][1] |= UINT64_C(1) << start;
         step = 7; /* the six is spent on leaving the yard */
     }
-    for (; step <= TWO_ROLLS && pos != LUDO_HOME; step++) {
+    for (; step <= TWO_ROLLS && pos < LUDO_COLUMN; step++) {
         uint64_t bit;
         pos = ludo_next_pos(g, color, pos);
-        bit = track_bit(color, pos);
+        if (pos >= LUDO_COLUMN)
+            return; /* off the shared track, out of everybody's way */
+        bit = UINT64_C(1) << (start + pos) % LUDO_TRACK;
         if (bit & closed) {
             r->block_at[color][token] = step;
             return;
@@ -196,8 +200,10 @@ static void find_reach(const LudoGame *g, Reach *r)
         for (t = 0; t < LUDO_TOKENS; t++)
             add_reach(g, c, t, closed, r);
         /* After a six with one token, another may use the second roll. */
-        for (die = 1; die <= 6; die++)
+        for (die = 1; die <= 6; die++) {
             r->second[c][die] |= r->first[c][die];
+            r->any[c] |= r->second[c][die];
+        }
     }
 }
 
@@ -211,7 +217,7 @@ static double hit_chance(const LudoGame *g, const Reach *r, int color, int pos)
         return 0.0;
     for (c = 0; c < LUDO_SEATS; c++) {
         int one = 0, two = 0;
-        if (!g->seated[c] || ludo_same_side(g, c, color))
+        if (!(r->any[c] & bit) || ludo_same_side(g, c, color))
             continue;
         for (die = 1; die <= 6; die++) {
             one += (r->first[c][die] & bit) != 0;
