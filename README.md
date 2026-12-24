@@ -139,6 +139,9 @@ cludo --ascii                plain ASCII characters
 cludo --help                 everything else
 ```
 
+Options apply to that one start. To keep a name, theme or ASCII mode, choose
+it under Settings.
+
 ## Contributing
 
 Ideas, bug reports and pull requests are welcome: see
