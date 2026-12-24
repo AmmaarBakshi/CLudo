@@ -59,7 +59,7 @@ Match *match_new_host(LanHost *host);
 /* The client is owned by the match, which may replace it when reconnecting.
  * Take it back with match_release_client(). */
 Match *match_new_client(LanClient *client, const LudoGame *game,
-                        const char *address, const char *name);
+                        const char *name);
 LanClient *match_release_client(Match *m);
 void match_free(Match *m);
 
@@ -83,13 +83,14 @@ int match_actor(const Match *m);
 int match_roll(Match *m, uint64_t now);       /* 0 ok, -1 not allowed now  */
 int match_move(Match *m, int token, uint64_t now);
 
-/* LAN only. */
+/* LAN only. A host without a seat of its own has no name to speak under. */
+int match_can_chat(const Match *m);
 void match_chat(Match *m, const char *text);
 int match_seconds_left(const Match *m, uint64_t now); /* -1 = no limit     */
 MatchLink match_link(const Match *m);
 const char *match_link_text(const Match *m);
 
-/* 0, or -1 for LAN games, which cannot be saved. */
+/* 0, or -1 for LAN games and finished ones, which cannot be saved. */
 int match_save(const Match *m, SaveGame *out);
 
 #endif

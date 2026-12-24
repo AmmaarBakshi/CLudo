@@ -81,7 +81,7 @@ static int host_voice(const Lobby *l)
     for (i = 0; i < LUDO_SEATS; i++)
         if (l->seat[i].kind == SEAT_LOCAL)
             return i;
-    return 0;
+    return -1;
 }
 
 static void chat_send(Room *r)
@@ -91,6 +91,8 @@ static void chat_send(Room *r)
         return;
     if (r->host) {
         int seat = host_voice(room_lobby(r));
+        if (seat < 0)
+            return;
         lan_host_chat(r->host, seat, text);
         chat_add(r, seat, text);
     } else {
@@ -282,6 +284,10 @@ static int chat_key(Room *r, const Key *k)
     if (!r->typing) {
         if (k->type != KEY_CHAR || (k->ch != 't' && k->ch != 'T'))
             return 0;
+        if (r->host && host_voice(room_lobby(r)) < 0) {
+            app_toast("Take a seat of your own to chat");
+            return 1;
+        }
         r->typing = 1;
         field_init(&r->field, LAN_CHAT_CAP, "");
         return 1;
@@ -308,10 +314,13 @@ static void kick(Room *r, int seat)
 {
     char text[80];
     const Seat *s = &room_lobby(r)->seat[seat];
+    const Seat before = *s;
     if (s->kind != SEAT_REMOTE)
         return;
     snprintf(text, sizeof text, "Remove %s from the room?", s->name);
-    if (app_confirm("Remove player", text, "Remove", "Keep"))
+    /* While we ask, they may leave and somebody else may take the seat. */
+    if (app_confirm("Remove player", text, "Remove", "Keep") &&
+        s->kind == SEAT_REMOTE && strcmp(s->name, before.name) == 0)
         lan_host_kick(r->host, seat, "The host removed you from the room");
 }
 
@@ -333,15 +342,17 @@ static int may_start(Room *r)
     const Lobby *l = room_lobby(r);
     const char *problem = setup_problem(l, 0);
     int i, waiting = 0;
-    if (problem) {
-        app_toast(problem);
-        return 0;
-    }
     for (i = 0; i < LUDO_SEATS; i++)
         waiting += l->seat[i].kind == SEAT_REMOTE && !l->seat[i].ready;
-    return !waiting ||
-           app_confirm("Not everybody is ready", "Start the game anyway?",
-                       "Start", "Wait");
+    if (!problem && waiting) {
+        if (!app_confirm("Not everybody is ready", "Start the game anyway?",
+                         "Start", "Wait"))
+            return 0;
+        problem = setup_problem(l, 0); /* somebody may have left meanwhile */
+    }
+    if (problem)
+        app_toast(problem);
+    return !problem;
 }
 
 /* 1 = start the game, 0 = close the room. */
@@ -519,7 +530,7 @@ static void join_address(const char *address)
         text_copy(app.cfg.last_address, sizeof app.cfg.last_address, address);
         config_save(&app.cfg);
         while (guest_room(&room)) {
-            Match *m = match_new_client(room.client, &room.game, address,
+            Match *m = match_new_client(room.client, &room.game,
                                         app.cfg.name);
             PlayResult result;
             if (!m)

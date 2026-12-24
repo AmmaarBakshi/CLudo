@@ -2,6 +2,7 @@
 #include "check.h"
 #include "../src/ai.h"
 #include "../src/match.h"
+#include "../src/net.h"
 #include "../src/plat.h"
 #include "../src/text.h"
 
@@ -137,7 +138,7 @@ static void guest_lobby(Guest *g)
             lan_client_ready(g->lan, 1);
         if (ev.type == LAN_START) {
             g->shown = ev.game;
-            g->m = match_new_client(g->lan, &ev.game, g->address, "Guest");
+            g->m = match_new_client(g->lan, &ev.game, "Guest");
         }
     }
 }
@@ -182,7 +183,55 @@ static int all_ready(const LanHost *h)
     return n == 2;
 }
 
-static LanHost *open_room(Guest guest[2])
+/* Stands between a guest and the host so that a test can cut the cable. */
+typedef struct {
+    NetSock listener, side[2];
+    NetAddr host;
+} Relay;
+
+#define RELAY_PORT 48700
+
+static void relay_cut(Relay *r)
+{
+    net_close(&r->side[0]);
+    net_close(&r->side[1]);
+}
+
+static void relay_open(Relay *r, uint16_t host_port)
+{
+    r->listener = net_tcp_listen(RELAY_PORT);
+    r->side[0] = r->side[1] = NET_NONE;
+    r->host.ip = NET_LOOPBACK;
+    r->host.port = host_port;
+    CHECK(r->listener != NET_NONE);
+}
+
+static void relay_run(Relay *r)
+{
+    char buf[2048];
+    NetAddr from;
+    NetStatus status;
+    int i, n = 0;
+    if (r->side[0] == NET_NONE) {
+        r->side[0] = net_tcp_accept(r->listener, &from);
+        if (r->side[0] == NET_NONE)
+            return;
+        r->side[1] = net_tcp_connect(r->host, &status);
+    }
+    if (net_tcp_status(r->side[1]) != NET_OK)
+        return;
+    for (i = 0; i < 2 && n >= 0; i++) {
+        while ((n = net_recv(r->side[i], buf, sizeof buf)) > 0) {
+            int at = 0, sent = 0;
+            for (; at < n && sent >= 0; at += sent)
+                sent = net_send(r->side[!i], buf + at, n - at);
+        }
+    }
+    if (n < 0)
+        relay_cut(r);
+}
+
+static LanHost *open_room(Guest guest[2], Relay *relay)
 {
     Lobby lobby;
     LanHost *h;
@@ -199,9 +248,10 @@ static LanHost *open_room(Guest guest[2])
     if (!h)
         return NULL;
     memset(guest, 0, 2 * sizeof *guest);
+    relay_open(relay, lan_host_port(h));
     for (i = 0; i < 2; i++) {
         snprintf(guest[i].address, sizeof guest[i].address, "127.0.0.1:%u",
-                 (unsigned)lan_host_port(h));
+                 i ? RELAY_PORT : (unsigned)lan_host_port(h));
         guest[i].lan = lan_client_open(guest[i].address, "Guest", -1, NULL,
                                        err, sizeof err);
         CHECK(guest[i].lan != NULL);
@@ -209,19 +259,31 @@ static LanHost *open_room(Guest guest[2])
     return h;
 }
 
+/* When the host means to leave, guests learn so at once and do not retry. */
+static void host_leaves(LanHost *h, Match *hm, Match *guest)
+{
+    uint64_t end = plat_now_ms() + 3000;
+    match_free(hm);
+    lan_host_close(h);
+    while (guest && match_link(guest) != LINK_DEAD && plat_now_ms() < end) {
+        match_update(guest, plat_now_ms(), 1);
+        plat_sleep_ms(1);
+    }
+    CHECK(guest && match_link(guest) == LINK_DEAD);
+    CHECK_STR(guest ? match_link_text(guest) : "", "The host closed the game");
+}
+
 /* Host, bot and two guests; one guest is cut off mid-game and returns. */
 static void network_game_stays_in_step(void)
 {
     Guest guest[2];
-    LanHost *h = open_room(guest);
+    Relay relay;
+    LanHost *h = open_room(guest, &relay);
     Match *hm = NULL;
     LudoGame shown;
     LanEvent ev;
     uint64_t end = plat_now_ms() + 25000, now;
-    LanClient *thief = NULL;
-    uint8_t ticket[LAN_TICKET];
-    char err[LAN_CHAT_CAP];
-    int chats = 0, infos = 0, i, lost = 0, rejoined = 0, finished = 0;
+    int cut = 0, chats = 0, infos = 0, i, lost = 0, rejoined = 0, finished = 0;
 
     CHECK(h != NULL);
     if (!h)
@@ -246,8 +308,6 @@ static void network_game_stays_in_step(void)
         for (i = 0; i < 2; i++) {
             if (!guest[i].m) {
                 guest_lobby(&guest[i]);
-                if (i == 1 && guest[i].m)
-                    memcpy(ticket, lan_client_ticket(guest[i].lan), LAN_TICKET);
                 continue;
             }
             match_update(guest[i].m, now, 1);
@@ -255,23 +315,12 @@ static void network_game_stays_in_step(void)
                   &guest[i].infos);
             act(guest[i].m, now);
         }
-        /* Somebody takes over the guest's seat with its own ticket, so the
-         * host cuts the first connection. The match must rejoin by itself. */
-        if (hm && !thief && !lost && guest[1].m &&
-            match_game(hm)->turn_no >= 6) {
-            thief = lan_client_open(guest[1].address, "Guest", -1, ticket, err,
-                                    sizeof err);
-            CHECK(thief != NULL);
-        }
-        if (thief) {
-            lan_client_poll(thief);
-            while (lan_client_event(thief, &ev)) {
-            }
-            if (guest[1].m && match_link(guest[1].m) == LINK_RETRY) {
-                lost = 1;
-                lan_client_close(thief);
-                thief = NULL;
-            }
+        relay_run(&relay);
+        if (hm && !lost && guest[1].m && match_game(hm)->turn_no >= 6) {
+            if (!cut)
+                relay_cut(&relay);
+            cut = 1;
+            lost = match_link(guest[1].m) == LINK_RETRY;
         }
         rejoined = lost && match_link(guest[1].m) == LINK_OK;
         finished = hm && match_game(hm)->phase == LUDO_PH_OVER &&
@@ -283,18 +332,17 @@ static void network_game_stays_in_step(void)
     CHECK(finished);
     CHECK(lost);
     CHECK(rejoined);
+    host_leaves(h, hm, guest[0].m);
     CHECK(infos > 0);
     CHECK(guest[0].chats > 0);
-    if (thief)
-        lan_client_close(thief);
     for (i = 0; i < 2; i++) {
         if (guest[i].m)
             match_free(guest[i].m);
         else if (guest[i].lan)
             lan_client_close(guest[i].lan);
     }
-    match_free(hm);
-    lan_host_close(h);
+    relay_cut(&relay);
+    net_close(&relay.listener);
 }
 
 int main(void)

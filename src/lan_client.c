@@ -31,6 +31,7 @@ struct LanClient {
     NetStatus dial;        /* outcome of the connect call itself */
     uint64_t opened_ms;
     char shown[SHOWN_CAP]; /* the address as the player knows it */
+    char address[NET_ADDR_CAP];
     char name[NAME_CAP];
     int want_seat, seat;
     int in_game;
@@ -125,6 +126,7 @@ LanClient *lan_client_open(const char *address, const char *name,
     c->seat = -1;
     if (ticket)
         memcpy(c->ticket, ticket, LAN_TICKET);
+    net_format(to, c->address, sizeof c->address);
     c->opened_ms = net_now_ms();
     link_open(&c->link, net_tcp_connect(to, &c->dial));
     return c;
@@ -159,15 +161,17 @@ static void say_hello(LanClient *c)
 
 /* ---- receiving -------------------------------------------------------- */
 
-static void hang_up(LanClient *c, const char *why)
+static LanEvent *hang_up(LanClient *c, const char *why)
 {
+    LanEvent *ev;
     if (c->phase == PH_IN || c->phase == PH_HELLO)
         link_finish(&c->link);
     link_close(&c->link);
     c->phase = PH_OVER;
     c->in_game = 0;
-    text_clean(queue_push(&c->queue, LAN_CLOSED, c->seat)->text, LAN_CHAT_CAP,
-               why);
+    ev = queue_push(&c->queue, LAN_CLOSED, c->seat);
+    text_clean(ev->text, sizeof ev->text, why);
+    return ev;
 }
 
 static void hang_up_dial(LanClient *c, NetStatus status)
@@ -210,7 +214,8 @@ static int hear_reply(LanClient *c, const Msg *m)
         return 0;
     case MSG_REFUSE:
     case MSG_BYE:
-        hang_up(c, m->text[0] ? m->text : "The host turned you away");
+        hang_up(c, m->text[0] ? m->text : "The host turned you away")->final =
+            1;
         return 0;
     default:
         return -1;
@@ -250,7 +255,8 @@ static int hear(LanClient *c, const Msg *m)
                       LAN_CHAT_CAP, m->text);
         return 0;
     case MSG_BYE:
-        hang_up(c, m->text[0] ? m->text : "The host closed the game");
+        hang_up(c, m->text[0] ? m->text : "The host closed the game")->final =
+            1;
         return 0;
     case MSG_PING:
     case MSG_PONG:
@@ -375,6 +381,11 @@ const uint8_t *lan_client_ticket(const LanClient *c)
 const Lobby *lan_client_lobby(const LanClient *c)
 {
     return &c->lobby;
+}
+
+const char *lan_client_address(const LanClient *c)
+{
+    return c->address;
 }
 
 int lan_client_ping_ms(const LanClient *c)

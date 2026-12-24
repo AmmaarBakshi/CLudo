@@ -200,15 +200,21 @@ static void adopt_client(Match *m, LanClient *client)
     m->have_ticket = 1;
 }
 
+static void remember_seats(Match *m)
+{
+    memcpy(m->seat, lan_client_lobby(m->client)->seat, sizeof m->seat);
+}
+
 Match *match_new_client(LanClient *client, const LudoGame *game,
-                        const char *address, const char *name)
+                        const char *name)
 {
     Match *m = match_alloc(AT_CLIENT, 0);
     if (!m)
         return NULL;
     adopt_client(m, client);
+    remember_seats(m);
     m->game = *game;
-    text_copy(m->address, sizeof m->address, address);
+    text_copy(m->address, sizeof m->address, lan_client_address(client));
     text_copy(m->name, sizeof m->name, name);
     return m;
 }
@@ -294,7 +300,7 @@ int match_seconds_left(const Match *m, uint64_t now)
 
 int match_save(const Match *m, SaveGame *out)
 {
-    if (m->kind != AT_LOCAL)
+    if (m->kind != AT_LOCAL || m->game.phase == LUDO_PH_OVER)
         return -1;
     memset(out, 0, sizeof *out);
     out->game = m->game;
@@ -451,12 +457,7 @@ static void replay(Match *m, const LanEvent *ev, uint64_t now)
     push_event(m, ev->type == LAN_ROLL ? MATCH_ROLL : MATCH_MOVE, &out);
 }
 
-static void remember_seats(Match *m)
-{
-    memcpy(m->seat, lan_client_lobby(m->client)->seat, sizeof m->seat);
-}
-
-static void lose_link(Match *m, const char *why, uint64_t now)
+static void lose_link(Match *m, const char *why, int final, uint64_t now)
 {
     text_copy(m->link_text, sizeof m->link_text, why);
     if (m->link == LINK_OK) {
@@ -468,7 +469,7 @@ static void lose_link(Match *m, const char *why, uint64_t now)
     m->client = NULL;
     m->asked_at = 0;
     m->retry_at = now + RETRY_GAP_MS;
-    if (now - m->lost_at > RETRY_FOR_MS || !m->have_ticket)
+    if (final || now - m->lost_at > RETRY_FOR_MS || !m->have_ticket)
         m->link = LINK_DEAD;
 }
 
@@ -501,7 +502,7 @@ static void client_event(Match *m, const LanEvent *ev, uint64_t now)
         m->link = LINK_ENDED;
         break;
     case LAN_CLOSED:
-        lose_link(m, ev->text, now);
+        lose_link(m, ev->text, ev->final, now);
         break;
     default:
         break;
@@ -516,7 +517,7 @@ static void retry_link(Match *m, uint64_t now)
     m->client = lan_client_open(m->address, m->name, m->my_seat, m->ticket,
                                 err, sizeof err);
     if (!m->client)
-        lose_link(m, err, now);
+        lose_link(m, err, 0, now);
 }
 
 static void follow_host(Match *m, uint64_t now)
@@ -578,21 +579,31 @@ int match_move(Match *m, int token, uint64_t now)
     return apply_move(m, token, now);
 }
 
+static int first_local(const Match *m)
+{
+    int i;
+    for (i = 0; i < LUDO_SEATS; i++)
+        if (match_seat(m, i)->kind == SEAT_LOCAL)
+            return i;
+    return -1;
+}
+
+int match_can_chat(const Match *m)
+{
+    return m->kind == AT_CLIENT || (m->kind == AT_HOST && first_local(m) >= 0);
+}
+
 void match_chat(Match *m, const char *text)
 {
     int i;
+    if (!match_can_chat(m))
+        return;
     if (m->kind == AT_CLIENT) {
         if (m->client)
             lan_client_chat(m->client, text);
         return;
     }
-    if (m->kind != AT_HOST)
-        return;
-    for (i = 0; i < LUDO_SEATS; i++)
-        if (match_seat(m, i)->kind == SEAT_LOCAL)
-            break;
-    if (i == LUDO_SEATS)
-        i = 0;
+    i = first_local(m);
     lan_host_chat(m->host, i, text);
     push_notice(m, NOTICE_CHAT, i, text);
 }

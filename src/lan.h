@@ -59,6 +59,7 @@ typedef enum {
 typedef struct {
     LanEventType type;
     int seat, die, token;
+    int final; /* LAN_CLOSED: the host meant it, so trying again is useless */
     uint32_t hash;
     LudoGame game;
     char text[LAN_CHAT_CAP];
@@ -116,6 +117,9 @@ int lan_client_seat(const LanClient *c); /* -1 until welcomed */
 const uint8_t *lan_client_ticket(const LanClient *c);
 const Lobby *lan_client_lobby(const LanClient *c);
 int lan_client_ping_ms(const LanClient *c); /* -1 unknown */
+/* The host as "a.b.c.d:port". Reconnecting with it never has to look up a
+ * name, which could block. */
+const char *lan_client_address(const LanClient *c);
 
 void lan_client_ready(LanClient *c, int ready);
 void lan_client_roll(LanClient *c);
