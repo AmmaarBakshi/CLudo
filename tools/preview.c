@@ -92,6 +92,18 @@ static void crowded_picking(BoardView *v, BoardSize size, int x, int y)
     v->flash_track = 46;
 }
 
+/* Rolled a six: green may bring out a token, blue's is just leaving. */
+static void leaving_yard(BoardView *v, BoardSize size, int x, int y)
+{
+    midgame(v, size, x, y);
+    v->turn = v->pick_color = LUDO_GREEN;
+    v->pick_mask = 0xF;
+    v->pick_sel = 1;
+    v->ghost_pos = 0; /* where another green token already stands */
+    v->moving_color = LUDO_BLUE;
+    v->moving_token = 0;
+}
+
 static void two_seats(BoardView *v, BoardSize size, int x, int y)
 {
     midgame(v, size, x, y);
@@ -101,6 +113,7 @@ static void two_seats(BoardView *v, BoardSize size, int x, int y)
 
 static void scene_small(void) { show_board(BOARD_SMALL, midgame); }
 static void scene_small_pick(void) { show_board(BOARD_SMALL, picking); }
+static void scene_small_yard(void) { show_board(BOARD_SMALL, leaving_yard); }
 static void scene_small_crowd(void) { show_board(BOARD_SMALL, crowded); }
 static void scene_small_crowd_pick(void)
 {
@@ -108,6 +121,10 @@ static void scene_small_crowd_pick(void)
 }
 static void scene_medium(void) { show_board(BOARD_MEDIUM, midgame); }
 static void scene_medium_pick(void) { show_board(BOARD_MEDIUM, picking); }
+static void scene_medium_yard(void)
+{
+    show_board(BOARD_MEDIUM, leaving_yard);
+}
 static void scene_medium_crowd(void) { show_board(BOARD_MEDIUM, crowded); }
 static void scene_medium_crowd_pick(void)
 {
@@ -116,6 +133,7 @@ static void scene_medium_crowd_pick(void)
 static void scene_medium_two(void) { show_board(BOARD_MEDIUM, two_seats); }
 static void scene_large(void) { show_board(BOARD_LARGE, midgame); }
 static void scene_large_pick(void) { show_board(BOARD_LARGE, picking); }
+static void scene_large_yard(void) { show_board(BOARD_LARGE, leaving_yard); }
 static void scene_large_crowd(void) { show_board(BOARD_LARGE, crowded); }
 static void scene_large_crowd_pick(void)
 {
@@ -226,15 +244,18 @@ static void scene_game(void)
 static const struct { const char *name; void (*draw)(void); } scenes[] = {
     {"small", scene_small},
     {"small-pick", scene_small_pick},
+    {"small-yard", scene_small_yard},
     {"small-crowd", scene_small_crowd},
     {"small-crowd-pick", scene_small_crowd_pick},
     {"medium", scene_medium},
     {"medium-pick", scene_medium_pick},
+    {"medium-yard", scene_medium_yard},
     {"medium-crowd", scene_medium_crowd},
     {"medium-crowd-pick", scene_medium_crowd_pick},
     {"medium-two", scene_medium_two},
     {"large", scene_large},
     {"large-pick", scene_large_pick},
+    {"large-yard", scene_large_yard},
     {"large-crowd", scene_large_crowd},
     {"large-crowd-pick", scene_large_crowd_pick},
     {"dice", scene_dice},
