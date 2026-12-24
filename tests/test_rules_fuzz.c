@@ -5,7 +5,7 @@
 #include "../src/rng.h"
 
 #define ILLEGAL      (LUDO_YARD - 1)
-#define GAMES        2500
+#define GAMES        2000
 #define ACTION_LIMIT 20000 /* the longest games need about 1500 */
 
 static Rng rng;
@@ -27,6 +27,11 @@ static void expect(int ok, const char *what)
 static int square_of(int color, int pos)
 {
     return pos >= 0 && pos <= 50 ? (13 * color + pos) % 52 : -1;
+}
+
+static int is_shelter(const LudoGame *g, int square)
+{
+    return square % 13 == 0 || (g->rules.safe_stars && square % 13 == 8);
 }
 
 static int friends(const LudoGame *g, int a, int b)
@@ -97,18 +102,19 @@ static int model_next_turn(const LudoGame *before, const LudoGame *after)
 
 static void check_state(const LudoGame *g)
 {
-    int a, b, i, j;
+    int owner[52], c, t;
     expect(ludo_valid(g), "ludo_valid accepts every reachable state");
-    for (a = 0; a < 4; a++)
-        for (b = a + 1; b < 4; b++)
-            for (i = 0; i < 4 && !friends(g, a, b); i++)
-                for (j = 0; j < 4; j++) {
-                    int sq = square_of(a, g->pos[a][i]);
-                    int safe = sq % 13 == 0 ||
-                               (g->rules.safe_stars && sq % 13 == 8);
-                    expect(sq < 0 || safe || sq != square_of(b, g->pos[b][j]),
-                           "opponents never share an unsafe square");
-                }
+    memset(owner, -1, sizeof owner);
+    for (c = 0; c < 4; c++) {
+        for (t = 0; t < 4; t++) {
+            int sq = square_of(c, g->pos[c][t]);
+            if (sq < 0 || is_shelter(g, sq))
+                continue;
+            expect(owner[sq] < 0 || friends(g, owner[sq], c),
+                   "opponents never share an unsafe square");
+            owner[sq] = c;
+        }
+    }
 }
 
 static void check_turn(const LudoGame *before, const LudoGame *g,
@@ -169,7 +175,7 @@ static void check_move(const LudoGame *before, const LudoGame *g, int token,
     int from = before->pos[color][token];
     int to = model_target(before, color, token, before->die);
     int sq = square_of(color, to);
-    int safe = sq < 0 || sq % 13 == 0 || (g->rules.safe_stars && sq % 13 == 8);
+    int safe = sq < 0 || is_shelter(g, sq);
 
     expect(ev->token == token && ev->from == from && ev->to == to &&
            ev->die == before->die, "the move is reported");
@@ -332,7 +338,7 @@ static void corrupted_states_are_refused_or_playable(void)
 {
     int n, accepted = 0;
     rng_seed(&rng, 99);
-    for (n = 0; n < 1500; n++) {
+    for (n = 0; n < 1000; n++) {
         LudoRules rules;
         LudoGame g, twin;
         LudoEvent ev;

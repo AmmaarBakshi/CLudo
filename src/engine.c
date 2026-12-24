@@ -65,6 +65,14 @@ int ludo_track_index(int color, int pos)
     return (color * SIDE_LENGTH + pos) % LUDO_TRACK;
 }
 
+/* The inverse: a shared square as `color` counts it, or ILLEGAL for the one
+ * corner it never visits (the count would name its home column instead). */
+static int pos_on_track(int color, int track)
+{
+    int pos = (track - color * SIDE_LENGTH + LUDO_TRACK) % LUDO_TRACK;
+    return pos <= LUDO_TRACK_LAST ? pos : ILLEGAL;
+}
+
 int ludo_is_star(int track)
 {
     return track >= 0 && track < LUDO_TRACK &&
@@ -161,12 +169,10 @@ static int is_blocked(const LudoGame *g, int color, int track)
 {
     int c, t;
     for (c = 0; c < LUDO_SEATS; c++) {
-        int n = 0;
-        if (ludo_same_side(g, c, color) || !can_block(g, c))
-            continue;
+        int pos = pos_on_track(c, track), n = 0;
         for (t = 0; t < LUDO_TOKENS; t++)
-            n += ludo_track_index(c, g->pos[c][t]) == track;
-        if (n >= 2)
+            n += g->pos[c][t] == pos;
+        if (n >= 2 && !ludo_same_side(g, c, color) && can_block(g, c))
             return 1;
     }
     return 0;
@@ -319,14 +325,15 @@ static void capture_on(LudoGame *g, int track, LudoEvent *ev)
     if (track < 0 || ludo_is_safe(g, track))
         return;
     for (c = 0; c < LUDO_SEATS; c++) {
+        int pos = pos_on_track(c, track);
         if (ludo_same_side(g, c, ev->color))
             continue;
         for (t = 0; t < LUDO_TOKENS; t++) {
-            if (ludo_track_index(c, g->pos[c][t]) != track)
+            if (g->pos[c][t] != pos)
                 continue;
             ev->cap_color[ev->cap_count] = (uint8_t)c;
             ev->cap_token[ev->cap_count] = (uint8_t)t;
-            ev->cap_from[ev->cap_count] = g->pos[c][t];
+            ev->cap_from[ev->cap_count] = (int8_t)pos;
             ev->cap_count++;
             g->pos[c][t] = LUDO_YARD;
             g->stats[c].losses++;
