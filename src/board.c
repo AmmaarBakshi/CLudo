@@ -249,6 +249,12 @@ static int round_rect_cover(int px, int py, double x, double y, double w,
                             double h, double r)
 {
     int i, j, hits = 0;
+    int in_x = px >= x && px + 1 <= x + w, in_y = py >= y && py + 1 <= y + h;
+
+    /* Most pixels are nowhere near a rounded corner. */
+    if ((in_x && py >= y + r && py + 1 <= y + h - r) ||
+        (in_y && px >= x + r && px + 1 <= x + w - r))
+        return 100;
     for (j = 0; j < 4; j++)
         for (i = 0; i < 4; i++) {
             double u = px + (i + 0.5) / 4 - x, v = py + (j + 0.5) / 4 - y;
@@ -392,7 +398,7 @@ static void arrow(int row, int col, int color, Color c)
                     hits += along > -0.3 && across < 0.45 * (0.35 - along)
                                                           / 0.65;
                 }
-            blend(col * w + x, row * h + y, c, hits * 70 / 16);
+            blend(col * w + x, row * h + y, c, hits * 50 / 16);
         }
 }
 
@@ -577,13 +583,21 @@ typedef struct {
     Color body, edge, shine, ink; /* ink = text on the body */
 } Skin;
 
+/* Black or white, whichever stands out from the square. */
+static Color contrast_of(int row, int col)
+{
+    return brightness(cv.ground[row][col]) > 150 ? BLACK : WHITE;
+}
+
 static Skin skin_of(const Theme *t, int color, int row, int col)
 {
     Skin s;
     s.body = cv.mono ? t->text : main_color(t, color);
     if (!cv.mono && row >= 6 && row <= 8 && col >= 6 && col <= 8)
         s.body = col_mix(s.body, WHITE, 50); /* on its own home triangle */
-    s.edge = col_mix(s.body, BLACK, 60);
+    /* The rim sets a token apart from a light square, but on a dark one it
+     * would only make the token look smaller. */
+    s.edge = col_mix(s.body, BLACK, contrast_of(row, col) == BLACK ? 60 : 42);
     s.shine = col_mix(s.body, WHITE, 60);
     s.ink = cv.mono ? t->bg : col_on(s.body);
     return s;
@@ -620,12 +634,6 @@ static uint32_t label_of(const BoardView *v, const Piece *p, Mood mood)
     return ' ';
 }
 
-/* Black or white, whichever stands out from the square. */
-static Color contrast_of(int row, int col)
-{
-    return brightness(cv.ground[row][col]) > 150 ? BLACK : WHITE;
-}
-
 /* Tint the square under a token that wants attention. */
 static void halo(int row, int col, Mood mood)
 {
@@ -655,8 +663,8 @@ static void shade_ball(int x, int y, const Skin *s)
     for (i = 0; i < 2; i++) {
         blend(x + 1 + i, y, s->shine, 38);
         blend(x + i, y + 1, s->shine, 18);
-        blend(x + 1 + i, y + 3, s->edge, 35);
-        blend(x + 2 + i, y + 2, s->edge, 14);
+        blend(x + 1 + i, y + 3, s->edge, 24);
+        blend(x + 2 + i, y + 2, s->edge, 10);
     }
 }
 
