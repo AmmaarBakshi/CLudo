@@ -139,17 +139,22 @@ static void find_pile(const BoardView *v, int row, int col, Pile *p)
 /* The cell, relative to the square, where piece i of n has its label. */
 static void piece_cell(BoardSize size, int n, int i, int *x, int *y)
 {
-    static const int8_t small[4][4] = {{1}, {0, 2}, {0, 1, 2}, {0, 1, 2, 2}};
-    if (size == BOARD_SMALL) {
-        *x = small[n - 1][i];
-        *y = 0;
-    } else if (size == BOARD_MEDIUM) {
-        *x = n == 1 ? 1 : i % 2 ? 3 : 0;
-        *y = n == 1 ? 0 : i / 2;
-    } else {
-        *x = n == 1 || (n == 3 && i == 2) ? 2 : i % 2 ? 4 : 1;
-        *y = n <= 2 ? 1 : i / 2 * 2;
-    }
+    static const uint8_t cells[3][4][4][2] = {
+        {{{1, 0}},
+         {{0, 0}, {2, 0}},
+         {{0, 0}, {1, 0}, {2, 0}},
+         {{0, 0}, {1, 0}, {2, 0}, {2, 0}}},
+        {{{3, 0}}, /* a badge in the corner */
+         {{0, 0}, {2, 1}},
+         {{0, 0}, {2, 0}, {1, 1}},
+         {{0, 0}, {2, 0}, {0, 1}, {2, 1}}},
+        {{{2, 1}},
+         {{1, 1}, {4, 1}},
+         {{1, 0}, {4, 0}, {2, 2}},
+         {{1, 0}, {4, 0}, {1, 2}, {4, 2}}}
+    };
+    *x = cells[size][n - 1][i][0];
+    *y = cells[size][n - 1][i][1];
 }
 
 int board_hit(const BoardView *v, int x, int y)
@@ -199,6 +204,7 @@ typedef struct {
 static struct {
     Color px[MAX_H * 2][MAX_W];
     Glyph glyph[MAX_H][MAX_W];
+    Color ground[GRID][GRID]; /* what a token on the square stands on */
     int w, h;     /* in cells                                        */
     int cw, ch;   /* size of one board square, in cells              */
     int smooth;   /* enough colours to blend edges                   */
@@ -286,6 +292,11 @@ static void flush(int x, int y)
         }
 }
 
+static int brightness(Color c)
+{
+    return (int)((c >> 16 & 255) * 2 + (c >> 8 & 255) * 5 + (c & 255)) / 8;
+}
+
 /* A smooth 0..100..0 pulse. */
 static int pulse(uint64_t now_ms, int period)
 {
@@ -296,23 +307,42 @@ static int pulse(uint64_t now_ms, int period)
 
 /* ---- scenery ----------------------------------------------------------- */
 
+/* Main and dark colour of a seat. Sixteen colours cannot tell the shades of a
+ * theme apart, so there every seat gets the bright and the dark version of one
+ * basic colour. */
+static Color main_color(const Theme *t, int color)
+{
+    static const Color basic[LUDO_SEATS] = {0xF05050, 0x40D840, 0xF5E560,
+                                            0x5088FF};
+    return scr_depth() == DEPTH_16 ? basic[color] : t->seat[color];
+}
+
+static Color dark_color(const Theme *t, int color)
+{
+    static const Color basic[LUDO_SEATS] = {0xC01C1C, 0x1CA01C, 0xB88A00,
+                                            0x1C40C8};
+    return scr_depth() == DEPTH_16 ? basic[color] : t->seat_dark[color];
+}
+
+/* The same, muted for a seat nobody sits on. */
 static Color seat_color(const BoardView *v, const Theme *t, int color)
 {
-    return v->seated[color] ? t->seat[color]
-                            : col_mix(t->seat[color], t->board, 72);
+    Color c = main_color(t, color);
+    return v->seated[color] ? c : col_mix(c, t->board, 72);
 }
 
 static Color seat_tint(const BoardView *v, const Theme *t, int color)
 {
-    return v->seated[color] ? t->seat_dark[color]
-                            : col_mix(t->seat_dark[color], t->board, 65);
+    Color c = dark_color(t, color);
+    return v->seated[color] ? c : col_mix(c, t->board, 65);
 }
 
 /* A square of the track or of a home column. */
 static void tile(const Theme *t, int row, int col, Color c)
 {
     int x = col * cv.cw, y = row * cv.ch;
-    plate(x, y, cv.cw, cv.ch, cv.mono ? t->bg : c);
+    cv.ground[row][col] = cv.mono ? t->bg : c;
+    plate(x, y, cv.cw, cv.ch, cv.ground[row][col]);
     if (cv.mono) { /* only an outline can show where the squares are */
         int i, x1 = x + cv.cw - 1, y1 = y + cv.ch - 1;
         for (i = y; i <= y1; i++) {
@@ -332,17 +362,46 @@ static void tile(const Theme *t, int row, int col, Color c)
 /* Cell for a glyph that marks a whole square. */
 static void mark(int row, int col, uint32_t ch, Color fg)
 {
-    int x, y;
-    piece_cell(cv.ch == 1 ? BOARD_SMALL : cv.ch == 2 ? BOARD_MEDIUM
-                                                     : BOARD_LARGE,
-               1, 0, &x, &y);
-    set_glyph(col * cv.cw + x, row * cv.ch + y, ch, fg, 0);
+    set_glyph(col * cv.cw + (cv.cw - 1) / 2, row * cv.ch + (cv.ch - 1) / 2, ch,
+              fg, 0);
 }
 
-static uint32_t arrow(int color)
+/* A triangle in the walking direction of the colour, over a whole square. */
+static void arrow(int row, int col, int color, Color c)
 {
     static const uint16_t heads[LUDO_SEATS] = {0x25BA, 0x25BC, 0x25C4, 0x25B2};
-    return heads[color];
+    int x, y, i, j, w = cv.cw, h = cv.ch * 2;
+
+    if (cv.ch < 3 || cv.plain) { /* too few pixels for a slope */
+        mark(row, col, heads[color], c);
+        return;
+    }
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            int hits = 0;
+            for (j = 0; j < 4; j++)
+                for (i = 0; i < 4; i++) {
+                    /* From the middle, as a part of the square's size. */
+                    double u = (x + (i + 0.5) / 4) / w - 0.5;
+                    double q = (y + (j + 0.5) / 4) / h - 0.5;
+                    double along = color == LUDO_RED ? u : color == LUDO_GREEN
+                                 ? q : color == LUDO_YELLOW ? -u : -q;
+                    double across = column[color].dcol ? q : u;
+                    if (across < 0)
+                        across = -across;
+                    hits += along > -0.3 && across < 0.45 * (0.35 - along)
+                                                          / 0.65;
+                }
+            blend(col * w + x, row * h + y, c, hits * 70 / 16);
+        }
+}
+
+static void star_mark(const Theme *t, int row, int col, Color c)
+{
+    if (cv.ch == 3 && !cv.plain) { /* set into a medal */
+        disc(col * 6 + 2.5, row * 6 + 3, 2.4, col_mix(c, t->star, 30), 100);
+    }
+    mark(row, col, 0x2605, t->star);
 }
 
 static void draw_track(const BoardView *v, const Theme *t)
@@ -363,19 +422,20 @@ static void draw_track(const BoardView *v, const Theme *t)
             c = col_mix(c, t->bad, 35 + pulse(v->now_ms, 400) * 60 / 100);
         tile(t, row, col, c);
         if (ludo_is_start(i))
-            mark(row, col, arrow(color), seat_color(v, t, color));
+            arrow(row, col, color, seat_color(v, t, color));
         else if (star)
-            mark(row, col, 0x2605, t->star);
+            star_mark(t, row, col, c);
     }
     for (color = 0; color < LUDO_SEATS; color++) {
         int row = column[color].row, col = column[color].col;
         /* The square before the column points into it. */
-        mark(row - column[color].drow, col - column[color].dcol, arrow(color),
-             seat_color(v, t, color));
+        arrow(row - column[color].drow, col - column[color].dcol, color,
+              seat_color(v, t, color));
         for (i = LUDO_COLUMN; i < LUDO_HOME; i++) {
             Color c = seat_tint(v, t, color);
-            tile(t, row, col, i % 2 ? col_mix(c, seat_color(v, t, color), 14)
-                                    : c);
+            if (i % 2 && scr_depth() == DEPTH_TRUE)
+                c = col_mix(c, seat_color(v, t, color), 14);
+            tile(t, row, col, c);
             row += column[color].drow;
             col += column[color].dcol;
         }
@@ -395,7 +455,16 @@ static void draw_center(const BoardView *v, const Theme *t)
 {
     int x0 = 6 * cv.cw, y0 = 12 * cv.ch, w = 3 * cv.cw, h = 6 * cv.ch;
     int x, y, i, j;
+    Color home[LUDO_SEATS];
 
+    /* A little deeper than the tokens that will stand here. */
+    for (i = 0; i < LUDO_SEATS; i++) {
+        home[i] = cv.mono ? t->bg : seat_color(v, t, i);
+        if (scr_depth() > DEPTH_16)
+            home[i] = col_mix(home[i], BLACK, 18);
+        board_square(i, LUDO_HOME, 0, &y, &x);
+        cv.ground[y][x] = home[i];
+    }
     if (cv.mono) {
         plate(x0, y0 / 2, w, h / 2, t->bg);
         mark(6, 6, 0x2572, t->text);
@@ -415,8 +484,7 @@ static void draw_center(const BoardView *v, const Theme *t)
                     int in = !cv.smooth || cv.plain; /* sample the middle */
                     double u = in ? x + 0.5 : x + (i + 0.5) / 4;
                     double q = in ? py + 0.5 * ph : py + (j + 0.5) / 4;
-                    Color c = seat_color(v, t, triangle(u * 2 / w - 1,
-                                                        q * 2 / h - 1));
+                    Color c = home[triangle(u * 2 / w - 1, q * 2 / h - 1)];
                     r += (int)(c >> 16) & 255;
                     g += (int)(c >> 8) & 255;
                     b += (int)c & 255;
@@ -468,17 +536,21 @@ static void draw_yard(const BoardView *v, const Theme *t, int color)
         plate(x0 + cv.cw / 2, y0 / 2 + (cv.ch + 1) / 2, w - cv.cw / 2 * 2,
               h / 2 - (cv.ch + 1) / 2 * 2, inner);
     } else {
-        if (v->turn == color) {
-            frame = col_mix(frame, t->text, cv.beat * 45 / 100);
-            inner = col_mix(inner, t->seat[color], 6 + cv.beat * 22 / 100);
+        if (v->turn == color && cv.smooth) {
+            frame = col_mix(frame, t->seat_light[color], cv.beat * 80 / 100);
+            if (scr_depth() == DEPTH_TRUE) /* coarser steps would flicker */
+                inner = col_mix(inner, t->seat[color],
+                                6 + cv.beat * 22 / 100);
         }
         round_rect(x0, y0, w, h, r, frame, 100);
         round_rect(x0 + fx, y0 + fy, w - 2 * fx, h - 2 * fy, r, inner, 100);
     }
     for (token = 0; token < LUDO_TOKENS; token++) {
         int row, col;
-        Color hole = col_mix(inner, BLACK, 28);
+        Color hole = col_mix(inner, brightness(inner) > 150 ? frame : BLACK,
+                             scr_depth() == DEPTH_16 ? 100 : 30);
         board_square(color, LUDO_YARD, token, &row, &col);
+        cv.ground[row][col] = cv.mono ? t->bg : cv.plain ? inner : hole;
         if (cv.plain) {
             set_glyph(col * cv.cw, row * cv.ch + cv.ch / 2, '(', t->text,
                       ATTR_DIM);
@@ -486,10 +558,13 @@ static void draw_yard(const BoardView *v, const Theme *t, int color)
                       t->text, ATTR_DIM);
         } else {
             double cx = (col + 0.5) * cv.cw, cy = (row + 0.5) * cv.ch * 2;
-            if (cv.ch == 1)
-                round_rect(cx - 1.5, cy - 1, 3, 2, 0.6, hole, 100);
-            else
-                disc(cx, cy, cv.cw * 0.72, hole, 100);
+            if (cv.ch == 1 || !cv.smooth) {
+                round_rect(cx - cv.cw * 0.5, cy - cv.ch, cv.cw, cv.ch * 2, 0.6,
+                           hole, 100);
+            } else {
+                disc(cx, cy, cv.cw * 0.80, col_mix(inner, frame, 40), 100);
+                disc(cx, cy, cv.cw * 0.80 - 0.8, hole, 100);
+            }
         }
     }
 }
@@ -502,12 +577,14 @@ typedef struct {
     Color body, edge, shine, ink; /* ink = text on the body */
 } Skin;
 
-static Skin skin_of(const Theme *t, int color)
+static Skin skin_of(const Theme *t, int color, int row, int col)
 {
     Skin s;
-    s.body = cv.mono ? t->text : t->seat[color];
-    s.edge = col_mix(s.body, BLACK, 55);
-    s.shine = col_mix(s.body, WHITE, 55);
+    s.body = cv.mono ? t->text : main_color(t, color);
+    if (!cv.mono && row >= 6 && row <= 8 && col >= 6 && col <= 8)
+        s.body = col_mix(s.body, WHITE, 50); /* on its own home triangle */
+    s.edge = col_mix(s.body, BLACK, 60);
+    s.shine = col_mix(s.body, WHITE, 60);
     s.ink = cv.mono ? t->bg : col_on(s.body);
     return s;
 }
@@ -520,89 +597,155 @@ static Mood mood_of(const BoardView *v, const Piece *p)
     return v->pick_sel >= 0 && (can >> v->pick_sel & 1) ? CHOSEN : MOVABLE;
 }
 
-static int lowest(unsigned bits)
-{
-    int i = 0;
-    while (!(bits >> i & 1))
-        i++;
-    return i;
-}
-
-/* What is written on a piece: the token number while choosing, a raised count
- * for a group, otherwise nothing, or the colour's initial in plain mode. */
+/* What is written on a piece: the token number while choosing, the size of a
+ * group, or in plain mode the colour's initial. Otherwise nothing. */
 static uint32_t label_of(const BoardView *v, const Piece *p, Mood mood)
 {
-    static const uint16_t raised[] = {0x20, 0x20, 0xB2, 0xB3, 0x2074};
+    static const uint16_t raised[] = {' ', ' ', 0xB2, 0xB3, 0x2074};
+    unsigned can = p->tokens & v->pick_mask;
+    int token = 0;
+
     if (mood == CHOSEN)
         return (uint32_t)('1' + v->pick_sel);
-    if (mood == MOVABLE)
-        return (uint32_t)('1' + lowest(p->tokens & v->pick_mask));
-    if (p->count > 1)
-        return raised[p->count];
+    if (mood == MOVABLE) {
+        while (!(can >> token & 1))
+            token++;
+        return (uint32_t)('1' + token);
+    }
+    if (p->count > 1) /* raised where it could be taken for a token number */
+        return p->color == v->pick_color ? raised[p->count]
+                                         : (uint32_t)('0' + p->count);
     if (cv.plain)
         return (uint32_t)(unsigned char)ludo_color_name[p->color][0];
     return ' ';
 }
 
+/* Black or white, whichever stands out from the square. */
+static Color contrast_of(int row, int col)
+{
+    return brightness(cv.ground[row][col]) > 150 ? BLACK : WHITE;
+}
+
 /* Tint the square under a token that wants attention. */
 static void halo(int row, int col, Mood mood)
 {
-    int x = col * cv.cw, y = row * cv.ch * 2, i, j;
+    Color under = cv.ground[row][col];
     int strength = mood == MOVABLE ? 12 + cv.beat * 40 / 100 : 92;
-    Color ring = col_on(cv.px[y + cv.ch][x + cv.cw / 2]);
 
-    if (mood == REST || cv.mono)
-        return;
-    for (j = 0; j < cv.ch * 2; j++)
-        for (i = 0; i < cv.cw; i++)
-            cv.px[y + j][x + i] = col_mix(cv.px[y + j][x + i], ring, strength);
+    if (mood != REST && !cv.mono)
+        under = col_mix(under, contrast_of(row, col), strength);
+    plate(col * cv.cw, row * cv.ch, cv.cw, cv.ch, under);
 }
 
 /* A round token centred on cx, cy, in pixels. */
 static void ball(double cx, double cy, double r, const Skin *s)
 {
-    if (r > 2.2) {
-        disc(cx + 0.7, cy + 0.7, r, BLACK, 40);
-        disc(cx, cy, r, s->edge, 100);
-        disc(cx, cy, r - 0.65, s->body, 100);
-        disc(cx - 0.9, cy - 1.0, 0.9, s->shine, 85);
-    } else {
-        disc(cx, cy, r, s->body, 100);
-        disc(cx - r * 0.4, cy - r * 0.4, r * 0.4, s->shine, 60);
+    double rim = r > 2 ? 0.55 : 0.3, glint = r > 2 ? 0.9 : 0.6;
+    disc(cx, cy, r, s->edge, 100);
+    disc(cx, cy, r - rim, s->body, 100);
+    disc(cx - r * 0.34, cy - r * 0.38, glint, s->shine, 85);
+}
+
+/* Medium tokens have no room for a rim: light from above gives them volume. */
+static void shade_ball(int x, int y, const Skin *s)
+{
+    int i;
+    if (!cv.smooth)
+        return;
+    for (i = 0; i < 2; i++) {
+        blend(x + 1 + i, y, s->shine, 38);
+        blend(x + i, y + 1, s->shine, 18);
+        blend(x + 1 + i, y + 3, s->edge, 35);
+        blend(x + 2 + i, y + 2, s->edge, 14);
     }
 }
 
-static void draw_single(const Theme *t, int row, int col, const Skin *s,
+/* One token of a medium pile: a chip a cell and a half wide. The lower row is
+ * a shade darker, or the chips of one colour would run together. */
+static void chip(int x, int y, const Skin *s, int lower)
+{
+    Color c = lower ? col_mix(s->body, s->edge, 28) : s->body;
+    plate(x, y, 1, 1, c);
+    set_glyph(x + 1, y, 0x258C, c, 0);
+}
+
+/* "(R)", or "(R2)" with the number of a token that can be chosen, or ">R2<"
+ * around the chosen one. The small size has no room for the letter then. */
+static void plain_token(int x, int y, const Piece *p, const Skin *s,
                         uint32_t label, Mood mood)
 {
-    int x = col * cv.cw, y = row * cv.ch, lx, ly;
-    int attr = ATTR_BOLD;
+    int w = mood == REST || mood == MOVING ? 3 : cv.cw < 4 ? 3 : 4;
+    uint32_t name = (uint32_t)(unsigned char)ludo_color_name[p->color][0];
 
-    (void)t;
-    piece_cell(cv.ch == 1 ? BOARD_SMALL : cv.ch == 2 ? BOARD_MEDIUM
-                                                     : BOARD_LARGE,
-               1, 0, &lx, &ly);
+    y += cv.ch / 2;
+    x += (cv.cw - w) / 2;
+    plate(x, y, w, 1, s->body);
+    set_glyph(x, y, mood == CHOSEN ? '>' : '(', s->ink, ATTR_BOLD);
+    set_glyph(x + 1, y, name, s->ink, ATTR_BOLD);
+    set_glyph(x + w - 2, y, label, s->ink, ATTR_BOLD);
+    set_glyph(x + w - 1, y, mood == CHOSEN ? '<' : ')', s->ink, ATTR_BOLD);
+}
+
+/* badge is the colour behind the number where it does not fit on the token. */
+static void draw_single(int row, int col, const Piece *p, const Skin *s,
+                        uint32_t label, Mood mood, Color badge)
+{
+    int x = col * cv.cw, y = row * cv.ch;
+
     if (cv.plain) {
-        plate(x, y + cv.ch / 2, cv.cw, 1, s->body);
-        set_glyph(x, y + cv.ch / 2, mood == CHOSEN ? '>' : '(', s->ink,
-                  ATTR_BOLD);
-        set_glyph(x + cv.cw - 1, y + cv.ch / 2, mood == CHOSEN ? '<' : ')',
-                  s->ink, ATTR_BOLD);
-        set_glyph(x + 1, y + cv.ch / 2, label, s->ink, ATTR_BOLD);
-        return;
-    }
-    plate(x, y, cv.cw, cv.ch, cv.px[y * 2 + cv.ch][x + cv.cw / 2]);
-    if (cv.ch == 1) {
+        plain_token(x, y, p, s, label, mood);
+    } else if (cv.ch == 1) { /* two cells wide, so it looks square */
         set_glyph(x, y, 0x2590, s->body, 0);
         plate(x + 1, y, 1, 1, s->body);
+        set_glyph(x + 1, y, label, s->ink, ATTR_BOLD);
         set_glyph(x + 2, y, 0x258C, s->body, 0);
     } else if (cv.ch == 2) {
-        ball(x + 2, y * 2 + 2, 2, s);
+        disc(x + 2, y * 2 + 2, 2, s->body, 100);
+        shade_ball(x, y * 2, s);
+        if (label != ' ') {
+            plate(x + 3, y, 1, 1, badge);
+            set_glyph(x + 3, y, label, col_on(badge), ATTR_BOLD);
+        }
+    } else { /* half a pixel left, which centres the number on it */
+        disc(x + 3.3, y * 2 + 3.7, 2.7, BLACK, 40);
+        ball(x + 2.5, y * 2 + 3, 2.8, s);
+        if (label != ' ')
+            set_glyph(x + 2, y + 1, label, s->ink, ATTR_BOLD);
+    }
+}
+
+/* All four tokens of a colour on a small square: "o x4", or "1-4" when they
+ * can be chosen. */
+static void draw_small_group(int x, int y, const Piece *p, const Skin *s,
+                             Mood mood)
+{
+    uint32_t token = cv.plain
+        ? (uint32_t)(unsigned char)ludo_color_name[p->color][0] : 0x25CF;
+    plate(x, y, 3, 1, s->body);
+    set_glyph(x, y, mood == REST ? token : '1', s->ink, ATTR_BOLD);
+    set_glyph(x + 1, y, mood == REST ? 0xD7 : '-', s->ink, ATTR_BOLD);
+    set_glyph(x + 2, y, (uint32_t)('0' + p->count), s->ink, ATTR_BOLD);
+}
+
+static void draw_piece(const BoardView *v, int x, int y, const Pile *p, int i,
+                       const Skin *s, uint32_t label)
+{
+    int lx, ly;
+    piece_cell(v->size, p->n, i, &lx, &ly);
+    x += lx;
+    y += ly;
+    if (cv.ch == 3 && !cv.plain) {
+        double cy = p->n <= 2 ? 1 : ly ? 0.5 : 1.5;
+        ball(x + 0.5, y * 2 + cy, 1.55, s);
+    } else if (cv.ch == 2 && !cv.plain) {
+        chip(x, y, s, ly);
+    } else if (label == ' ') {
+        set_glyph(x, y, 0x25CF, s->body, 0);
     } else {
-        ball(x + 2.5, y * 2 + 3, mood == REST ? 2.6 : 2.9, s);
+        plate(x, y, 1, 1, s->body);
     }
     if (label != ' ')
-        set_glyph(x + lx, y + ly, label, s->ink, (uint8_t)attr);
+        set_glyph(x, y, label, s->ink, ATTR_BOLD);
 }
 
 static void draw_pile(const BoardView *v, const Theme *t, int row, int col,
@@ -610,44 +753,23 @@ static void draw_pile(const BoardView *v, const Theme *t, int row, int col,
 {
     int i, x = col * cv.cw, y = row * cv.ch;
     Mood best = REST;
+    Color ring = contrast_of(row, col);
 
     for (i = 0; i < p->n; i++)
         if (mood_of(v, &p->piece[i]) > best)
             best = mood_of(v, &p->piece[i]);
-    plate(x, y, cv.cw, cv.ch, cv.px[y * 2 + cv.ch][x + cv.cw / 2]);
     halo(row, col, best);
-    if (p->n == 1 && p->piece[0].count == 1) {
-        Skin s = skin_of(t, p->piece[0].color);
-        draw_single(t, row, col, &s, label_of(v, &p->piece[0], best), best);
-        return;
-    }
     for (i = 0; i < p->n; i++) {
-        Skin s = skin_of(t, p->piece[i].color);
-        Mood mood = mood_of(v, &p->piece[i]);
-        uint32_t label = label_of(v, &p->piece[i], mood);
-        int lx, ly;
-        piece_cell(v->size, p->n, i, &lx, &ly);
-        if (cv.ch == 3 && !cv.plain) {
-            double cx = p->n == 3 && i == 2 ? 2.5 : i % 2 ? 4.5 : 1.5;
-            double cy = p->n <= 2 ? 3 : i / 2 ? 4.5 : 1.5;
-            ball(x + cx, y * 2 + cy, 1.5, &s);
-        } else if (cv.ch == 2 && !cv.plain) {
-            if (label == ' ') {
-                set_glyph(x + lx, y + ly, 0x25CF, s.body, 0);
-                continue;
-            }
-            plate(x + lx, y + ly, 1, 1, s.body);
-            set_glyph(x + (lx ? 2 : 1), y + ly, lx ? 0x2590 : 0x258C, s.body,
-                      0);
-        } else {
-            if (label == ' ') {
-                set_glyph(x + lx, y + ly, 0x25CF, s.body, 0);
-                continue;
-            }
-            plate(x + lx, y + ly, 1, 1, s.body);
-        }
-        if (label != ' ')
-            set_glyph(x + lx, y + ly, label, s.ink, ATTR_BOLD);
+        const Piece *q = &p->piece[i];
+        Skin s = skin_of(t, q->color, row, col);
+        uint32_t label = label_of(v, q, mood_of(v, q));
+        if (p->n > 1)
+            draw_piece(v, x, y, p, i, &s, label);
+        else if (q->count > 1 && best != CHOSEN)
+            draw_small_group(x, y, q, &s, best);
+        else
+            draw_single(row, col, q, &s, label, best,
+                        best == CHOSEN ? t->accent : ring);
     }
 }
 
@@ -658,18 +780,18 @@ static void draw_ghost(const BoardView *v, const Theme *t)
 
     if (v->pick_color < 0 || v->pick_sel < 0 || v->ghost_pos < 0)
         return;
-    c = t->seat[v->pick_color];
+    c = main_color(t, v->pick_color);
     board_square(v->pick_color, v->ghost_pos, v->pick_sel, &row, &col);
     x = col * cv.cw;
     y = row * cv.ch;
-    under = cv.px[y * 2 + cv.ch][x + cv.cw / 2];
+    under = cv.ground[row][col];
     if (cv.plain) {
         set_glyph(x, y + cv.ch / 2, '{', t->text, ATTR_BOLD);
         set_glyph(x + cv.cw - 1, y + cv.ch / 2, '}', t->text, ATTR_BOLD);
         return;
     }
-    under = col_mix(under, c, 25 + cv.beat * 25 / 100);
-    plate(x, y, cv.cw, cv.ch, under);
+    plate(x, y, cv.cw, cv.ch, under); /* hides an arrow or star */
+    c = col_mix(under, c, 65 + cv.beat * 35 / 100);
     if (cv.ch == 1) {
         set_glyph(x, y, '[', c, ATTR_BOLD);
         set_glyph(x + 1, y, 0x25CB, c, ATTR_BOLD);
@@ -697,12 +819,15 @@ static void draw_tokens(const BoardView *v, const Theme *t)
             draw_pile(v, t, row, col, &p);
         }
     if (v->moving_color >= 0 && v->moving_token >= 0) {
-        Skin s = skin_of(t, v->moving_color);
+        Piece moving = {v->moving_color, 1, 0};
+        Skin s;
         board_square(v->moving_color,
                      v->pos[v->moving_color][v->moving_token],
                      v->moving_token, &row, &col);
+        s = skin_of(t, v->moving_color, row, col);
         halo(row, col, MOVING);
-        draw_single(t, row, col, &s, ' ', MOVING);
+        draw_single(row, col, &moving, &s, label_of(v, &moving, REST), MOVING,
+                    WHITE);
     }
 }
 
