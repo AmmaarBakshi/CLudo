@@ -697,10 +697,15 @@ static DWORD WINAPI tty_reader(void *arg)
     return 0;
 }
 
-/* Quote one argument the way the C runtime takes command lines apart. */
+/* Quote one argument the way the C runtime takes command lines apart. Only
+ * where needed: cmd.exe does not recognize a quoted "/c". */
 static size_t tty_quote(char *out, const char *arg)
 {
     size_t n = 0, slashes = 0;
+    if (*arg && !strpbrk(arg, " \t\"")) {
+        memcpy(out, arg, strlen(arg));
+        return strlen(arg);
+    }
     out[n++] = '"';
     for (; *arg; arg++) {
         if (*arg == '"') {
