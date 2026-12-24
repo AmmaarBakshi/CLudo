@@ -85,8 +85,10 @@ int tty_click_text(Tty *t, const char *text);
 int tty_pump(Tty *t, int ms);
 
 /* Process output until the condition holds: a row contains the text, no row
- * contains it, or nothing was printed for quiet_ms. Returns 1, or 0 when ms
- * passed or the program ended first. */
+ * contains it, or nothing was printed for quiet_ms (which never happens while
+ * something is animated). Returns 1, or 0 when ms passed or the program ended
+ * first. Frames between ESC[?2026h and ESC[?2026l are only looked at when
+ * complete. */
 int tty_wait_text(Tty *t, const char *text, int ms);
 int tty_wait_gone(Tty *t, const char *text, int ms);
 int tty_wait_quiet(Tty *t, int quiet_ms, int ms);

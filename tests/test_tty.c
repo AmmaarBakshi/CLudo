@@ -494,6 +494,16 @@ static void environment_can_be_changed(void)
     tty_close(t);
 }
 
+static void arguments_arrive_unchanged(void)
+{
+    const char *argv[] = {self, "args", "a b", "c\"d", "e\\", "", "\\\"", NULL};
+    Tty *t;
+    argv[0] = self;
+    t = tty_start(argv, NULL, 80, 24);
+    CHECK(tty_wait_text(t, "[a b][c\"d][e\\][][\\\"]", 5000));
+    tty_close(t);
+}
+
 static void two_terminals_at_once(void)
 {
     Tty *a = start_child(60, 10), *b = start_child(70, 12);
@@ -609,10 +619,16 @@ static void suspending_without_a_shell(void)
 
 int main(int argc, char **argv)
 {
+    int i;
     self = argv[0];
     setvbuf(stdout, NULL, _IONBF, 0); /* keep the results if we crash */
     if (argc > 1 && strcmp(argv[1], "child") == 0)
         return child_main();
+    if (argc > 1 && strcmp(argv[1], "args") == 0) {
+        for (i = 2; i < argc; i++)
+            printf("[%s]", argv[i]);
+        return 0;
+    }
     if (argc > 1 && strcmp(argv[1], "modes") == 0)
         return modes_restored() ? 0 : 1;
 
@@ -631,6 +647,7 @@ int main(int argc, char **argv)
     RUN(crashes_restore_the_screen);
     RUN(modes_are_restored);
     RUN(environment_can_be_changed);
+    RUN(arguments_arrive_unchanged);
     RUN(two_terminals_at_once);
     RUN(waits_time_out);
     RUN(missing_program_is_reported);
