@@ -112,15 +112,27 @@ static Color palette_color(int i)
     return RGB(i, i, i);
 }
 
-/* Closest palette entry. With only 16 colours, keeping the hue matters more
- * than keeping the brightness: a dark red yard must not turn grey. */
-static int nearest(Color c, int first, int last, double hue_weight)
+static double chroma(const Lab *c)
+{
+    double square = c->a * c->a + c->b * c->b, root = 0.2;
+    int i;
+    for (i = 0; i < 6; i++) /* Newton; precise enough from 0 to 0.4 */
+        root = (root + square / root) / 2;
+    return root;
+}
+
+/* Closest palette entry. Palettes are so coarse that distance alone would turn
+ * a dark green yard grey, so a colour that has a hue must keep one. With only
+ * 16 colours a greyish one must also not gain any. */
+static int nearest(Color c, int first, int last)
 {
     static Lab lab[256];
     static int ready;
     Lab want = to_lab(c);
     double best = 1e9;
     int i, found = first;
+    /* Would one name this colour by its hue, not "black" or "grey"? */
+    int vivid = want.l > 0.27 && chroma(&want) > (last < 16 ? 0.088 : 0.07);
 
     if (!ready) {
         for (i = 0; i < 256; i++)
@@ -130,7 +142,13 @@ static int nearest(Color c, int first, int last, double hue_weight)
     for (i = first; i <= last; i++) {
         double dl = want.l - lab[i].l, da = want.a - lab[i].a;
         double db = want.b - lab[i].b;
-        double d = dl * dl + hue_weight * (da * da + db * db);
+        double dc = chroma(&want) - chroma(&lab[i]);
+        /* What is left of the distance is a change of hue: the worst kind,
+         * as it makes a red yard pink. */
+        double d = dl * dl + 3 * (da * da + db * db) - 2 * dc * dc;
+        int neutral = chroma(&lab[i]) < 0.03;
+        if (neutral ? vivid : last < 16 && !vivid)
+            continue;
         if (d < best) {
             best = d;
             found = i;
@@ -152,8 +170,7 @@ static uint32_t reduce(Color c)
         memo[slot].c = c;
         memo[slot].depth = depth;
         memo[slot].index = depth == DEPTH_16
-            ? (uint32_t)nearest(c, 0, 15, 2.5)
-            : (uint32_t)nearest(c, 16, 255, 1.5);
+            ? (uint32_t)nearest(c, 0, 15) : (uint32_t)nearest(c, 16, 255);
     }
     return memo[slot].index;
 }
