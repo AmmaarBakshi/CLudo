@@ -26,8 +26,8 @@ libraries.
 
 | | |
 |---|---|
-| ![Main menu](docs/screenshots/menu.png) | ![Wi-Fi lobby](docs/screenshots/lobby.png) |
-| ![Choosing players and rules](docs/screenshots/setup.png) | ![Results](docs/screenshots/results.png) |
+| ![Main menu](docs/screenshots/menu.png) | ![Choosing players and rules](docs/screenshots/setup.png) |
+| ![Results](docs/screenshots/results.png) | |
 
 ## Build and play
 
@@ -99,7 +99,7 @@ With the mouse, click the dice to roll and a token to move it.
 ## Rules
 
 Bring your four tokens out of the yard, once around the board and home. A 6
-releases a token and gives another roll. Landing on an opponent sends that
+releases a token and gives another roll, unless no token can use it. Landing on an opponent sends that
 token back. The exact number is needed to reach the centre.
 
 | House rule | Classic | Quick | Master |
@@ -130,7 +130,7 @@ Some details:
 ## Command line
 
 ```
-cludo --host                 open a room right away
+cludo --host                 set up a room for others to join
 cludo --join 192.168.1.20    join a room by address
 cludo --name Ava             set your name
 cludo --theme NAME           choose a theme; --themes lists them

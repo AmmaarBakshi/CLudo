@@ -150,7 +150,7 @@ static const HelpPage help_pages[] = {
       "up your coloured column and into the centre. First one home wins; the "
       "others play on for the next places.",
       "Roll a 6 to bring a token out of the yard onto your start square. A 6 "
-      "also gives you another roll.",
+      "also gives you another roll, unless no token can use it.",
       "You need the exact number to step into the centre."}},
     {"Capturing and safety",
      {"Land on an opponent's token to send it back to its yard. You earn "
@@ -182,7 +182,7 @@ static const HelpPage help_pages[] = {
       "If the list stays empty, type the address shown on the host's screen. "
       "Guest networks often keep devices apart.",
       "The first time, the host's firewall may ask whether CLudo may use the "
-      "network: allow it for private networks.",
+      "network: allow it, for public networks too.",
       "If somebody loses the connection, a bot plays for them until they are "
       "back."}},
 };
