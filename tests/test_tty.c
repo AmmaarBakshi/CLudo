@@ -575,35 +575,61 @@ static int line_editing(const Tty *t)
            (io.c_lflag & ECHO) && (io.c_oflag & OPOST);
 }
 
-/* Job control differs between shells, so show the evidence on a failure. */
-static void show_state(Tty *t)
+/* Wait for our child to stop. The terminal is ours again afterwards. */
+static int wait_for_stop(pid_t child)
 {
-    char *screen = tty_dump(t, 0);
-    printf("  ---- screen ----\n%s\n  ---- processes ----\n",
-           screen ? screen : "");
-    free(screen);
-    if (system("ps -A -o pid,ppid,pgid,tpgid,stat,args | grep '[t]est_tty'"))
-        printf("  (none)\n");
+    int status;
+    pid_t got;
+    do {
+        got = waitpid(child, &status, WUNTRACED);
+    } while (got < 0 && errno == EINTR);
+    tcsetpgrp(0, getpgrp());
+    return got == child && WIFSTOPPED(status);
 }
 
-/* A shell with job control, as in real life: Ctrl-Z, bg (which must stop us
- * again instead of letting us draw over the shell), then fg. */
+/* What a shell does for Ctrl-Z, bg and fg. The real ones differ: the sh of
+ * macOS does not notice stopped jobs in a script. */
+static int shell_main(void)
+{
+    char line[8];
+    int status;
+    pid_t child;
+    signal(SIGTTOU, SIG_IGN); /* we take the terminal while in background */
+    child = fork();
+    if (child == 0) {
+        setpgid(0, 0);
+        tcsetpgrp(0, getpid());
+        signal(SIGTTOU, SIG_DFL);
+        execl(self, self, "child", (char *)NULL);
+        _exit(127);
+    }
+    setpgid(child, child);
+    tcsetpgrp(0, child);
+    if (!wait_for_stop(child))
+        return 1;
+    kill(-child, SIGCONT); /* bg: it must stop again, not draw over us */
+    if (!wait_for_stop(child))
+        return 1;
+    puts("stopped");
+    if (!fgets(line, sizeof line, stdin))
+        return 1;
+    tcsetpgrp(0, child); /* fg */
+    kill(-child, SIGCONT);
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+    tcsetpgrp(0, getpgrp());
+    puts("finished");
+    return 0;
+}
+
 static void suspending_and_resuming(void)
 {
-    const char *argv[] = {"sh", "-c", "set -m; \"$0\" child; bg; sleep 0.3; "
-                                      "echo stopped; read x; fg; "
-                                      "echo finished",
-                          self, NULL};
-    Tty *t;
-    argv[3] = self;
-    t = tty_start(argv, NULL, 80, 24);
+    const char *argv[] = {self, "shell", NULL};
+    Tty *t = tty_start(argv, NULL, 80, 24);
     CHECK(tty_wait_text(t, "log:.", 5000));
     CHECK(!line_editing(t));
     tty_send(t, "\x1a");
-    if (!tty_wait_text(t, "stopped", 3000)) {
-        CHECK(!"the shell never got the terminal back");
-        show_state(t);
-    }
+    CHECK(tty_wait_text(t, "stopped", 3000));
     CHECK_INT(tty_alt_screen(t), 0);
     CHECK_INT(tty_cursor(t, NULL, NULL), 1);
     CHECK(line_editing(t));
@@ -638,6 +664,10 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0); /* keep the results if we crash */
     if (argc > 1 && strcmp(argv[1], "child") == 0)
         return child_main();
+#ifndef _WIN32
+    if (argc > 1 && strcmp(argv[1], "shell") == 0)
+        return shell_main();
+#endif
     if (argc > 1 && strcmp(argv[1], "args") == 0) {
         for (i = 2; i < argc; i++)
             printf("[%s]", argv[i]);
