@@ -109,7 +109,9 @@ static void poll_host(Room *r)
             chat_note(r, ev.seat, "joined");
             app_bell();
         } else if (ev.type == LAN_LEFT) {
-            chat_add(r, -1, "A player left the room");
+            char line[LAN_CHAT_CAP + 16];
+            snprintf(line, sizeof line, "%s left", ev.text);
+            chat_add(r, -1, line);
         } else if (ev.type == LAN_CHAT) {
             chat_add(r, ev.seat, ev.text);
         }
@@ -383,20 +385,26 @@ static int host_room(Room *r)
     return 0;
 }
 
-/* After a game, seats whose player never came back are free again. */
-static void reopen_seats(LanHost *host)
+static unsigned open_seats(const Lobby *l)
+{
+    unsigned mask = 0;
+    int i;
+    for (i = 0; i < LUDO_SEATS; i++)
+        if (l->seat[i].kind == SEAT_OPEN)
+            mask |= 1u << i;
+    return mask;
+}
+
+/* Back to the lobby. Starting a game closed the seats nobody had taken; open
+ * them again so that more people can join the next one. */
+static void end_game(LanHost *host, unsigned were_open)
 {
     Lobby *l = lan_host_lobby(host);
     int i;
     lan_host_end(host);
-    for (i = 0; i < LUDO_SEATS; i++) {
-        Seat *s = &l->seat[i];
-        if (s->kind == SEAT_REMOTE && !s->online) {
-            s->kind = SEAT_OPEN;
-            s->name[0] = '\0';
-        }
-        s->ready = 0;
-    }
+    for (i = 0; i < LUDO_SEATS; i++)
+        if ((were_open >> i & 1u) && l->seat[i].kind == SEAT_CLOSED)
+            l->seat[i].kind = SEAT_OPEN;
     lan_host_publish(host);
 }
 
@@ -418,7 +426,10 @@ void lan_host_flow(void)
         return;
     }
     room.address_count = lan_local_addresses(room.addresses, 3);
+    chat_add(&room, -1, "If nobody can join: allow CLudo in this computer's "
+                        "firewall, for public networks too.");
     while (host_room(&room)) {
+        unsigned were_open = open_seats(room_lobby(&room));
         Match *m = match_new_host(room.host);
         PlayResult result;
         if (!m)
@@ -427,7 +438,7 @@ void lan_host_flow(void)
         match_free(m);
         if (result != PLAY_LOBBY)
             break;
-        reopen_seats(room.host);
+        end_game(room.host, were_open);
     }
     app_set_scene(NULL, NULL);
     lan_host_close(room.host);
