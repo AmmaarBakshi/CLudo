@@ -45,6 +45,7 @@ typedef struct {
     int select;              /* token the player is about to move       */
     uint64_t idle_at;        /* when the player could last start to act */
     int paused;              /* a dialog is open in a local game        */
+    int save_failed;         /* said so already                         */
 
     LogLine log[LOG_MAX];
     int log_count;
@@ -141,15 +142,19 @@ static void show_positions(Play *p)
     p->view.flash_track = -1;
 }
 
-static void autosave(const Play *p)
+static void autosave(Play *p)
 {
     SaveGame save;
-    if (match_save(p->m, &save) != 0)
+    int failed;
+    if (match_is_lan(p->m))
         return;
-    if (save.game.phase == LUDO_PH_OVER)
-        save_delete(0);
-    else
-        save_write(0, &save);
+    if (match_save(p->m, &save) == 0)
+        failed = save_write(0, &save) != 0;
+    else /* finished: nothing left to continue */
+        failed = save_delete(0) != 0;
+    if (failed && !p->save_failed)
+        app_toast("This game cannot be saved automatically");
+    p->save_failed = failed;
 }
 
 static void finish_event(Play *p)
@@ -162,6 +167,13 @@ static void finish_event(Play *p)
     show_positions(p);
     if (ev->flags & (LUDO_EV_NEXT | LUDO_EV_OVER))
         autosave(p);
+}
+
+/* A state that did not come from an animation may be waiting for a move. */
+static void show_pending_die(Play *p)
+{
+    p->die = p->shown.die;
+    p->die_seat = p->shown.turn;
 }
 
 static void begin_walk(Play *p)
@@ -183,8 +195,8 @@ static void begin_event(Play *p)
 {
     const LudoEvent *ev = &p->event.ev;
     if (p->event.type == MATCH_SYNC) {
-        p->die = 0;
         finish_event(p);
+        show_pending_die(p);
     } else if (p->event.type == MATCH_ROLL) {
         p->die_seat = ev->seat;
         start_anim(p, AN_ROLL, scaled(620));
@@ -817,7 +829,10 @@ static void char_key(Play *p, uint32_t ch)
         next_theme();
     else if (ch == '?')
         page_help();
-    else if ((ch == 't' || ch == 'T') && match_is_lan(p->m)) {
+    else if ((ch == 't' || ch == 'T') && match_is_lan(p->m) &&
+             !match_can_chat(p->m)) {
+        app_toast("Take a seat of your own to chat");
+    } else if ((ch == 't' || ch == 'T') && match_is_lan(p->m)) {
         p->typing = 1;
         field_init(&p->chat, LAN_CHAT_CAP, "");
     }
@@ -932,10 +947,19 @@ static void result_title(const Play *p, char *out, int cap)
         snprintf(out, (size_t)cap, "★  %s wins!  ★", name_of(p, first));
 }
 
+static void link_is_dead(const Play *p)
+{
+    char why[LAN_CHAT_CAP];
+    text_copy(why, sizeof why, match_link_text(p->m));
+    app_set_scene(NULL, NULL);
+    app_message("The game is over", why);
+}
+
 static PlayResult show_results(Play *p)
 {
     const Theme *t;
     int lan = match_is_lan(p->m), host = match_is_host(p->m);
+    uint64_t ended_at = 0; /* when the host went back to the lobby */
     char title[96];
     while (!app.quit) {
         Key k;
@@ -963,22 +987,29 @@ static PlayResult show_results(Play *p)
             x = ui_key(t, x, in.y + 10, "Enter", "play again");
         else if (host)
             x = ui_key(t, x, in.y + 10, "Enter", "back to the lobby");
+        else if (ended_at)
+            x = ui_key(t, x, in.y + 10, "Enter", "back to the lobby");
         else
             scr_text(x, in.y + 9, t->dim, t->panel, 0,
                      "Waiting for the host to open the lobby...");
         ui_key(t, x, in.y + 10, "Esc", lan ? "leave" : "main menu");
 
-        if (match_link(p->m) == LINK_ENDED)
-            return PLAY_LOBBY;
-        if (match_link(p->m) == LINK_DEAD)
+        if (match_link(p->m) == LINK_DEAD) {
+            link_is_dead(p);
             return PLAY_LEAVE;
+        }
+        /* Leave guests some time to read the results. */
+        if (match_link(p->m) == LINK_ENDED && !ended_at)
+            ended_at = app.now;
+        if (ended_at && app.now - ended_at > 10000)
+            return PLAY_LOBBY;
         if (!app_step(&k))
             continue;
         if (k.type == KEY_ESC)
             return PLAY_LEAVE;
         if (k.type == KEY_ENTER && !lan)
             return PLAY_REMATCH;
-        if (k.type == KEY_ENTER && host)
+        if (k.type == KEY_ENTER && (host || ended_at))
             return PLAY_LOBBY;
     }
     return PLAY_LEAVE;
@@ -997,6 +1028,7 @@ PlayResult play_match(Match *m)
     p->idle_at = app.now;
     board_view_init(&p->view);
     show_positions(p);
+    show_pending_die(p);
     log_add(p, p->shown.turn, 0, "The game begins. Good luck!");
     app_set_scene(play_scene, p);
 
@@ -1008,16 +1040,16 @@ PlayResult play_match(Match *m)
             result = show_results(p);
             break;
         }
-        if (match_link(m) == LINK_ENDED) {
-            result = PLAY_LOBBY;
-            break;
-        }
-        if (match_link(m) == LINK_DEAD) {
-            char why[LAN_CHAT_CAP];
-            text_copy(why, sizeof why, match_link_text(m));
-            app_set_scene(NULL, NULL);
-            app_message("Connection lost", why);
-            break;
+        /* A finished game is still played back up to its results. */
+        if (match_game(m)->phase != LUDO_PH_OVER) {
+            if (match_link(m) == LINK_ENDED) {
+                result = PLAY_LOBBY;
+                break;
+            }
+            if (match_link(m) == LINK_DEAD) {
+                link_is_dead(p);
+                break;
+            }
         }
         if (app_step(&k) && play_key(p, &k))
             break;
