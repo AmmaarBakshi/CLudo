@@ -745,7 +745,7 @@ static void draw_small_group(int x, int y, const Piece *p, const Skin *s,
 }
 
 static void draw_piece(const BoardView *v, int x, int y, const Pile *p, int i,
-                       const Skin *s, uint32_t label)
+                       const Skin *s, uint32_t label, Mood mood)
 {
     int lx, ly;
     piece_cell(v->size, p->n, i, &lx, &ly);
@@ -761,8 +761,9 @@ static void draw_piece(const BoardView *v, int x, int y, const Pile *p, int i,
     } else {
         plate(x, y, 1, 1, s->body);
     }
-    if (label != ' ')
-        set_glyph(x, y, label, s->ink, ATTR_BOLD);
+    if (label != ' ') /* the halo is shared, so underline the chosen one */
+        set_glyph(x, y, label, s->ink,
+                  mood == CHOSEN ? ATTR_BOLD | ATTR_UNDER : ATTR_BOLD);
 }
 
 static void draw_pile(const BoardView *v, const Theme *t, int row, int col,
@@ -779,9 +780,10 @@ static void draw_pile(const BoardView *v, const Theme *t, int row, int col,
     for (i = 0; i < p->n; i++) {
         const Piece *q = &p->piece[i];
         Skin s = skin_of(t, q->color, row, col);
-        uint32_t label = label_of(v, q, mood_of(v, q));
+        Mood mood = mood_of(v, q);
+        uint32_t label = label_of(v, q, mood);
         if (p->n > 1)
-            draw_piece(v, x, y, p, i, &s, label);
+            draw_piece(v, x, y, p, i, &s, label, mood);
         else if (q->count > 1 && best != CHOSEN)
             draw_small_group(x, y, q, &s, best);
         else
