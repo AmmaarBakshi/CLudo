@@ -384,7 +384,7 @@ static void tick(Play *p)
 {
     if (p->paused) /* local games simply stand still */
         return;
-    match_set_pace(p->m, 120 + scaled(420));
+    match_set_pace(p->m, 40 + scaled(500));
     match_update(p->m, app.now, p->anim == AN_IDLE);
     read_notices(p);
     run_anim(p);
@@ -553,8 +553,12 @@ static void draw_dice(Play *p, Rect r)
     int ready = actor(p) >= 0 && p->shown.phase == LUDO_PH_ROLL;
     int face = p->anim == AN_ROLL ? tumbling_face(p) : p->die;
     int x = r.x + 13, w = r.w - 14;
-    Color body_color = col_mix(t->die_face, t->seat[seat],
-                               ready ? (app.now / 300 % 2 ? 45 : 20) : 18);
+    /* The die wears the colour of whoever rolled what it shows. */
+    int owner = ready || p->anim == AN_ROLL ? seat : p->die_seat;
+    Color body_color = p->die || ready || p->anim == AN_ROLL
+        ? col_mix(t->die_face, t->seat[owner],
+                  ready ? (app.now / 300 % 2 ? 45 : 20) : 30)
+        : t->die_face;
 
     ui_box(t, r, "Dice", ready ? t->accent : t->seat[seat]);
     p->die_rect = (Rect){r.x + 2, r.y + 1, 9, 5};
