@@ -1,0 +1,356 @@
+/* ai.c - the computer players.
+ *
+ * Every level sees only the public state and the die it has already rolled.
+ * All rules questions go to the engine, so house rules need no special care
+ * here beyond judging what they make worthwhile.
+ */
+#include "ai.h"
+
+#include <stdio.h>
+#include <string.h>
+
+const char *const ai_level_name[AI_LEVELS] = {"Easy", "Medium", "Hard"};
+
+/* Outcome of moving `token`: the state in *after, what happened in *ev. */
+static int try_move(const LudoGame *g, int token, LudoGame *after,
+                    LudoEvent *ev)
+{
+    *after = *g;
+    return ludo_move(after, token, ev) == 0;
+}
+
+static int is_sheltered(const LudoGame *g, int color, int pos)
+{
+    int track = ludo_track_index(color, pos);
+    return track < 0 || ludo_is_safe(g, track);
+}
+
+/* ---- easy and medium -------------------------------------------------- */
+
+static int choose_random(unsigned mask, Rng *rng)
+{
+    int t, n = 0, pick;
+    for (t = 0; t < LUDO_TOKENS; t++)
+        n += mask >> t & 1u;
+    pick = (int)rng_below(rng, (uint32_t)n);
+    for (t = 0; t < LUDO_TOKENS; t++)
+        if ((mask >> t & 1u) && pick-- == 0)
+            break;
+    return t;
+}
+
+/* Plays at random, but now and then notices a capture or a way home. */
+static int choose_easy(const LudoGame *g, unsigned mask, Rng *rng)
+{
+    LudoGame after;
+    LudoEvent ev;
+    int t;
+    if (rng_below(rng, 4) == 0)
+        for (t = 0; t < LUDO_TOKENS; t++)
+            if (try_move(g, t, &after, &ev) &&
+                (ev.flags & (LUDO_EV_CAPTURE | LUDO_EV_HOME)))
+                return t;
+    return choose_random(mask, rng);
+}
+
+/* A fixed order of priorities that only looks at the move itself, never at
+ * who might strike back. */
+static int medium_score(const LudoGame *g, const LudoEvent *ev)
+{
+    int score = ev->from, i;
+    for (i = 0; i < ev->cap_count; i++)
+        score += 200 + ev->cap_from[i];
+    if (ev->flags & LUDO_EV_HOME)
+        score += 180;
+    if (ev->flags & LUDO_EV_RELEASE)
+        score += 150;
+    else if (is_sheltered(g, ev->color, ev->from))
+        score -= 40;
+    if (is_sheltered(g, ev->color, ev->to))
+        score += 60;
+    return score;
+}
+
+static int choose_medium(const LudoGame *g, Rng *rng)
+{
+    LudoGame after;
+    LudoEvent ev;
+    int t, score, best_score = 0;
+    unsigned best = 0;
+    for (t = 0; t < LUDO_TOKENS; t++) {
+        if (!try_move(g, t, &after, &ev))
+            continue;
+        score = medium_score(g, &ev);
+        if (!best || score > best_score) {
+            best = 0;
+            best_score = score;
+        }
+        if (score == best_score)
+            best |= 1u << t;
+    }
+    return choose_random(best, rng);
+}
+
+/* ---- hard: who can hit what ------------------------------------------- */
+
+/* Squares each colour can land on, one bit per square of the shared track. */
+typedef struct {
+    uint64_t first[LUDO_SEATS][7];  /* with this roll                      */
+    uint64_t second[LUDO_SEATS][7]; /* with this roll after an opening six */
+} Reach;
+
+static uint64_t track_bit(int color, int pos)
+{
+    int track = ludo_track_index(color, pos);
+    return track < 0 ? 0 : UINT64_C(1) << track;
+}
+
+/* Squares held by two tokens of one colour: closed to its opponents. */
+static uint64_t squares_blocked_by(const LudoGame *g, int color)
+{
+    uint64_t seen = 0, twice = 0;
+    int t;
+    /* The engine lets neither of these colours form a block. */
+    if (!g->rules.blocks ||
+        ludo_home_count(g, color) >= g->rules.tokens_to_win ||
+        (g->rules.capture_to_enter && !g->has_captured[color]))
+        return 0;
+    for (t = 0; t < LUDO_TOKENS; t++) {
+        uint64_t bit = track_bit(color, g->pos[color][t]);
+        twice |= seen & bit;
+        seen |= bit;
+    }
+    return twice;
+}
+
+/* Walk one token as far as two rolls can take it. Doing it step by step once
+ * is much cheaper than asking ludo_target() about every roll. */
+static void add_reach(const LudoGame *g, int color, int pos, uint64_t closed,
+                      Reach *r)
+{
+    int step = 1;
+    if (pos == LUDO_YARD) {
+        pos = 0;
+        r->first[color][6] |= track_bit(color, 0);
+        if (g->rules.release_on_one)
+            r->first[color][1] |= track_bit(color, 0);
+        step = 7; /* the six is spent on leaving the yard */
+    }
+    for (; step <= 12 && pos != LUDO_HOME; step++) {
+        uint64_t bit;
+        pos = ludo_next_pos(g, color, pos);
+        bit = track_bit(color, pos);
+        if (bit & closed)
+            return;
+        if (step <= 6)
+            r->first[color][step] |= bit;
+        else
+            r->second[color][step - 6] |= bit;
+    }
+}
+
+static void find_reach(const LudoGame *g, Reach *r)
+{
+    uint64_t block[LUDO_SEATS];
+    int c, o, t, die;
+    memset(r, 0, sizeof *r);
+    for (c = 0; c < LUDO_SEATS; c++)
+        block[c] = squares_blocked_by(g, c);
+    for (c = 0; c < LUDO_SEATS; c++) {
+        uint64_t closed = 0;
+        if (!g->seated[c] ||
+            ludo_home_count(g, c) >= g->rules.tokens_to_win)
+            continue;
+        for (o = 0; o < LUDO_SEATS; o++)
+            if (!ludo_same_side(g, o, c))
+                closed |= block[o];
+        for (t = 0; t < LUDO_TOKENS; t++)
+            add_reach(g, c, g->pos[c][t], closed, r);
+        /* After a six with one token, another may use the second roll. */
+        for (die = 1; die <= 6; die++)
+            r->second[c][die] |= r->first[c][die];
+    }
+}
+
+/* Chance that an opponent lands on this token before its owner moves again. */
+static double hit_chance(const LudoGame *g, const Reach *r, int color, int pos)
+{
+    uint64_t bit = track_bit(color, pos);
+    double survives = 1.0;
+    int c, die;
+    if (is_sheltered(g, color, pos))
+        return 0.0;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        int one = 0, two = 0;
+        if (ludo_same_side(g, c, color))
+            continue;
+        for (die = 1; die <= 6; die++) {
+            one += (r->first[c][die] & bit) != 0;
+            two += (r->second[c][die] & bit) != 0;
+        }
+        if (r->first[c][6] & bit)
+            two = 0; /* the six already hits */
+        survives *= 1.0 - (6 * one + two) / 36.0;
+    }
+    return 1.0 - survives;
+}
+
+/* ---- hard: judging a position ------------------------------------------ */
+
+/* All in units of one square of progress. Tuned by self-play. */
+typedef struct {
+    double out;          /* having left the yard                            */
+    double column;       /* being in the home column, out of all danger     */
+    double home;         /* being home                                      */
+    double spare;        /* factor for tokens not needed to win             */
+    double danger_now;   /* weight of a threat that comes first             */
+    double danger_later; /* ...of one its victim can still answer           */
+    double licence;      /* having made the capture that opens the column   */
+    double won;          /* being done                                      */
+    double rival;        /* weight of each opponent when there are several  */
+} Weights;
+
+static const Weights tuned = {
+    10.0, 4.0, 10.0, 0.3, 0.9, 0.5, 25.0, 60.0, 0.5
+};
+
+static double token_worth(const Weights *w, int pos)
+{
+    if (pos == LUDO_YARD)
+        return 0.0;
+    return pos + w->out + (pos == LUDO_HOME     ? w->home
+                           : pos >= LUDO_COLUMN ? w->column
+                                                : 0.0);
+}
+
+static double judge_color(const LudoGame *g, const Weights *w, const Reach *r,
+                          int color)
+{
+    double danger = color == ludo_mover(g) ? w->danger_later : w->danger_now;
+    double sum = 0.0;
+    int t, o;
+    for (t = 0; t < LUDO_TOKENS; t++) {
+        int pos = g->pos[color][t], ahead = 0;
+        double worth = token_worth(w, pos);
+        worth *= 1.0 - danger * hit_chance(g, r, color, pos);
+        for (o = 0; o < LUDO_TOKENS; o++)
+            ahead += g->pos[color][o] > pos ||
+                     (g->pos[color][o] == pos && o < t);
+        sum += ahead < g->rules.tokens_to_win ? worth : worth * w->spare;
+    }
+    if (g->rules.capture_to_enter && g->has_captured[color])
+        sum += w->licence;
+    if (ludo_home_count(g, color) >= g->rules.tokens_to_win)
+        sum += w->won;
+    return sum;
+}
+
+static void judge(const LudoGame *g, const Weights *w,
+                  double score[LUDO_SEATS])
+{
+    Reach r;
+    int c;
+    find_reach(g, &r);
+    for (c = 0; c < LUDO_SEATS; c++)
+        score[c] = g->seated[c] ? judge_color(g, w, &r, c) : 0.0;
+}
+
+/* How good these scores are for one colour and its side. */
+static double balance(const LudoGame *g, const Weights *w,
+                      const double score[LUDO_SEATS], int color)
+{
+    double own = 0.0, others = 0.0;
+    int c, rivals = 0;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        if (ludo_same_side(g, c, color)) {
+            own += score[c];
+        } else if (g->seated[c]) {
+            others += score[c];
+            rivals++;
+        }
+    }
+    if (rivals > 1 && !g->rules.teams)
+        others *= w->rival;
+    return own - others;
+}
+
+/* ---- hard: one roll of look-ahead -------------------------------------- */
+
+/* The position after the next seat has rolled `die` and made the move it
+ * likes best, valued for `color`. */
+static double value_after_roll(const LudoGame *g, const Weights *w, int die,
+                               int color)
+{
+    LudoGame rolled = *g, after;
+    LudoEvent ev;
+    double score[LUDO_SEATS], best = 0.0, value = 0.0;
+    int t, mover = ludo_mover(g), found = 0;
+    ludo_roll(&rolled, die, &ev);
+    for (t = 0; t < LUDO_TOKENS; t++) {
+        double liked;
+        if (!try_move(&rolled, t, &after, &ev))
+            continue;
+        judge(&after, w, score);
+        liked = balance(g, w, score, mover);
+        if (!found || liked > best) {
+            best = liked;
+            value = balance(g, w, score, color);
+            found = 1;
+        }
+    }
+    if (!found) {
+        judge(&rolled, w, score);
+        value = balance(g, w, score, color);
+    }
+    return value;
+}
+
+static double value_of_position(const LudoGame *g, const Weights *w, int color)
+{
+    double score[LUDO_SEATS], sum = 0.0;
+    int die;
+    if (g->phase == LUDO_PH_OVER) {
+        judge(g, w, score);
+        return balance(g, w, score, color);
+    }
+    for (die = 1; die <= 6; die++)
+        sum += value_after_roll(g, w, die, color);
+    return sum / 6.0;
+}
+
+static int choose_best(const LudoGame *g, const Weights *w)
+{
+    LudoGame after;
+    LudoEvent ev;
+    double value, best_value = 0.0;
+    int t, best = -1, color = ludo_mover(g);
+    for (t = 0; t < LUDO_TOKENS; t++) {
+        if (!try_move(g, t, &after, &ev))
+            continue;
+        value = value_of_position(&after, w, color);
+        if (best < 0 || value > best_value) {
+            best = t;
+            best_value = value;
+        }
+    }
+    return best;
+}
+
+/* ---- interface --------------------------------------------------------- */
+
+int ai_choose(const LudoGame *g, AiLevel level, Rng *rng)
+{
+    unsigned mask = ludo_legal(g);
+    if (!mask)
+        return -1;
+    if (!(mask & (mask - 1))) /* a single choice needs no thought */
+        return choose_random(mask, rng);
+    switch (level) {
+    case AI_EASY:
+        return choose_easy(g, mask, rng);
+    case AI_MEDIUM:
+        return choose_medium(g, rng);
+    default:
+        return choose_best(g, &tuned);
+    }
+}
