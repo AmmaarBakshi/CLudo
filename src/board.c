@@ -8,10 +8,6 @@
 
 #include "board.h"
 
-/* Provided by screen.c: what the terminal can show. */
-ColorDepth scr_depth(void);
-int scr_ascii(void);
-
 #define GRID 15
 #define MAX_W 90 /* cells of the largest board */
 #define MAX_H 45

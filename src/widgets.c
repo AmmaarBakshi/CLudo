@@ -8,10 +8,6 @@
 #include "text.h"
 #include "widgets.h"
 
-/* Provided by screen.c: what the terminal can show. */
-ColorDepth scr_depth(void);
-int scr_ascii(void);
-
 #define WHITE RGB(255, 255, 255)
 #define BLACK RGB(0, 0, 0)
 

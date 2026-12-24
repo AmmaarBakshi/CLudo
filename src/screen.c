@@ -295,10 +295,6 @@ void scr_set_ascii(int on)
     ascii_only = !!on;
 }
 
-/* Getters for widgets.c and board.c, which draw plainer shapes when colour or
- * block glyphs are missing. */
-ColorDepth scr_depth(void);
-int scr_ascii(void);
 ColorDepth scr_depth(void) { return depth; }
 int scr_ascii(void) { return ascii_only; }
 

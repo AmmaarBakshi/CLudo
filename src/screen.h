@@ -29,6 +29,10 @@ void scr_free(void);
 int scr_resize(int w, int h);  /* forces a full repaint                 */
 void scr_set_depth(ColorDepth depth);
 void scr_set_ascii(int on);    /* map box/block/pip glyphs to ASCII     */
+/* What the terminal can show, for code that draws plainer shapes when colour
+ * or block glyphs are missing. */
+ColorDepth scr_depth(void);
+int scr_ascii(void);
 int scr_width(void);
 int scr_height(void);
 void scr_invalidate(void);     /* next present repaints everything      */
