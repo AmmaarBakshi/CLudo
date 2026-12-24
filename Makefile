@@ -51,6 +51,9 @@ $(BUILD)/test_%$(EXE): tests/test_%.c tests/check.h $(LIBOBJ)
 
 test: $(TESTS:%=run-%)
 
+# This one plays the real program.
+run-test_e2e: $(BIN)
+
 run-%: $(BUILD)/%$(EXE)
 	$(call RUNTEST,$<)
 

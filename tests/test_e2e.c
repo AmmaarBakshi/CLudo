@@ -1,0 +1,193 @@
+/* Plays the finished program in a pseudo terminal, as a person would. */
+#include "tty.c"
+
+#include "check.h"
+
+#ifdef _WIN32
+#define GAME ".\\cludo.exe"
+#else
+#define GAME "./cludo"
+#endif
+
+#define WAIT 8000
+
+/* Every program gets its own data folder below build/, never the real one. */
+static Tty *start(const char *home, const char *const extra[], int w, int h)
+{
+    const char *argv[12] = {GAME, "--name", home};
+    char dir[64];
+    const char *env[2] = {dir, NULL};
+    int i;
+    snprintf(dir, sizeof dir, "CLUDO_HOME=build/e2e/%s", home);
+    for (i = 0; extra && extra[i] && i < 8; i++)
+        argv[3 + i] = extra[i];
+    return tty_start(argv, env, w, h);
+}
+
+static void quit(Tty *t)
+{
+    tty_send(t, TTY_CTRL_C);
+    CHECK_INT(tty_wait_exit(t, WAIT), 0);
+    CHECK_INT(tty_alt_screen(t), 0);
+    tty_close(t);
+}
+
+static void esc(Tty *t)
+{
+    tty_send(t, TTY_ESC);
+    tty_pump(t, 100); /* so that the next key does not read as Alt+key */
+}
+
+static void pages_open_and_close(void)
+{
+    Tty *t = start("Pages", NULL, 80, 24);
+    CHECK(tty_wait_text(t, "Quick game", WAIT));
+    CHECK(tty_click_text(t, "How to play"));
+    CHECK(tty_wait_text(t, "The goal", WAIT));
+    tty_send(t, TTY_RIGHT);
+    CHECK(tty_wait_text(t, "Capturing and safety", WAIT));
+    esc(t);
+    CHECK(tty_wait_gone(t, "Capturing and safety", WAIT));
+    CHECK(tty_click_text(t, "Statistics"));
+    CHECK(tty_wait_text(t, "Against bots", WAIT));
+    esc(t);
+    CHECK(tty_wait_gone(t, "Against bots", WAIT));
+    CHECK(tty_click_text(t, "Settings"));
+    CHECK(tty_wait_text(t, "Midnight", WAIT));
+    CHECK(tty_click_text(t, "Theme"));
+    CHECK(tty_wait_gone(t, "Midnight", WAIT));
+    esc(t);
+    CHECK(tty_wait_gone(t, "Animation speed", WAIT));
+    quit(t);
+}
+
+static void small_window_asks_for_space(void)
+{
+    Tty *t = start("Small", NULL, 100, 30);
+    CHECK(tty_wait_text(t, "Quick game", WAIT));
+    tty_resize(t, 60, 20);
+    CHECK(tty_wait_text(t, "Please enlarge the window", WAIT));
+    tty_resize(t, 100, 32);
+    CHECK(tty_wait_text(t, "Quick game", WAIT));
+    quit(t);
+}
+
+/* Roll, save, leave, load. */
+static void a_game_can_be_saved_and_loaded(void)
+{
+    static const char *const seed[] = {"--seed", "3", NULL};
+    Tty *t = start("Saver", seed, 100, 30);
+    CHECK(tty_wait_text(t, "Quick game", WAIT));
+    CHECK(tty_click_text(t, "Play on this device"));
+    CHECK(tty_wait_text(t, "House rules", WAIT));
+    CHECK(tty_click_text(t, "Start the game"));
+    CHECK(tty_wait_text(t, "Press SPACE to roll", WAIT));
+    tty_send(t, " ");
+    CHECK(tty_wait_text(t, "rolled", WAIT));
+    CHECK(tty_wait_text(t, "SPACE", WAIT));
+    esc(t);
+    CHECK(tty_wait_text(t, "Paused", WAIT));
+    CHECK(tty_click_text(t, "Save game"));
+    CHECK(tty_wait_text(t, "2: ", WAIT));
+    CHECK(tty_click_text(t, "2: "));
+    CHECK(tty_wait_text(t, "Game saved", WAIT));
+    CHECK(tty_click_text(t, "Main menu"));
+    CHECK(tty_wait_text(t, "Continue", WAIT));
+    CHECK(tty_click_text(t, "Load game"));
+    CHECK(tty_wait_text(t, "Slot 2", WAIT));
+    CHECK(tty_click_text(t, "Slot 2"));
+    CHECK(tty_wait_text(t, "The game begins", WAIT));
+    quit(t);
+}
+
+/* Bots at instant speed play a whole game on screen. */
+static void a_whole_game_reaches_the_results(void)
+{
+    static const char *const seed[] = {"--seed", "11", NULL};
+    Tty *t = start("Winner", seed, 120, 30);
+    int i, done = 0;
+    CHECK(tty_wait_text(t, "Quick game", WAIT));
+    CHECK(tty_click_text(t, "Play on this device"));
+    CHECK(tty_wait_text(t, "House rules", WAIT));
+    tty_send(t, TTY_TAB TTY_RIGHT); /* the Quick rule set */
+    CHECK(tty_wait_text(t, "Quick", WAIT));
+    tty_send(t, "s");
+    CHECK(tty_wait_text(t, "Press SPACE to roll", WAIT));
+    tty_send(t, "ff"); /* normal -> fast -> instant */
+    CHECK(tty_wait_text(t, "Speed: instant", WAIT));
+    for (i = 0; i < 4000 && !done; i++) {
+        tty_send(t, " ");
+        tty_pump(t, 5);
+        done = tty_find(t, "play again", NULL, NULL);
+    }
+    CHECK(done);
+    CHECK(tty_find(t, "wins!", NULL, NULL));
+    quit(t);
+}
+
+/* Two programs on this machine: one hosts, the other joins and chats. */
+static void two_devices_play_over_the_network(void)
+{
+    static const char *const host_args[] = {"--host", NULL};
+    char address[40] = "127.0.0.1:";
+    const char *join_args[] = {"--join", address, NULL};
+    Tty *h = start("Hannah", host_args, 120, 30), *g;
+    int x = 0, y = 0, i;
+    const char *line;
+
+    CHECK(tty_wait_text(h, "Open the room", WAIT));
+    tty_send(h, "s");
+    CHECK(tty_wait_text(h, "How to join", WAIT));
+    /* The port depends on what is free; the address box shows it. */
+    CHECK(tty_find(h, ":476", &x, &y));
+    line = tty_line(h, y);
+    line = strstr(line, ":476");
+    snprintf(address, sizeof address, "127.0.0.1%.6s", line ? line : ":47650");
+
+    g = start("Gustav", join_args, 100, 30);
+    CHECK(tty_wait_text(g, "Room: Hannah", WAIT));
+    CHECK(tty_wait_text(h, "Gustav joined", WAIT));
+    tty_send(g, "r");
+    CHECK(tty_wait_text(h, "ready", WAIT));
+    tty_send(g, "thello there" TTY_ENTER);
+    CHECK(tty_wait_text(h, "Gustav: hello there", WAIT));
+    CHECK(tty_wait_text(g, "Gustav: hello there", WAIT));
+    tty_send(h, "s");
+    CHECK(tty_wait_text(g, "Log and chat", WAIT));
+    CHECK(tty_wait_text(h, "Log and chat", WAIT));
+
+    /* Both press keys; each may only act on its own turn. */
+    for (i = 0; i < 60; i++) {
+        tty_send(h, " ");
+        tty_send(g, " ");
+        tty_pump(h, 60);
+        tty_pump(g, 60);
+    }
+    CHECK(tty_wait_text(g, "Hannah rolled", WAIT));
+    CHECK(tty_wait_text(g, "Gustav rolled", WAIT));
+    CHECK(tty_wait_text(h, "Gustav rolled", WAIT));
+
+    quit(g); /* a bot takes over */
+    CHECK(tty_wait_text(h, "a bot fills in", WAIT));
+    quit(h);
+}
+
+int main(int argc, char **argv)
+{
+    static void (*const tests[])(void) = {
+        pages_open_and_close, small_window_asks_for_space,
+        a_game_can_be_saved_and_loaded, a_whole_game_reaches_the_results,
+        two_devices_play_over_the_network
+    };
+    /* A number runs one test alone, so they can run side by side. */
+    if (argc > 1) {
+        tests[(argv[1][0] - '0') % 5]();
+        return CHECK_REPORT(argv[1]);
+    }
+    RUN(pages_open_and_close);
+    RUN(small_window_asks_for_space);
+    RUN(a_game_can_be_saved_and_loaded);
+    RUN(a_whole_game_reaches_the_results);
+    RUN(two_devices_play_over_the_network);
+    return CHECK_REPORT("e2e");
+}
