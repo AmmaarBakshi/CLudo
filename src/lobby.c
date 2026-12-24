@@ -229,14 +229,15 @@ static void draw_room_keys(const Room *r, Rect all)
 {
     const Theme *t = app.t;
     int x = all.x + 1, y = all.y + all.h - 1;
+    scr_fill(all.x, y, all.w, 1, t->bg);
     if (r->typing) {
         field_draw(t, &r->field, x, y, all.w - 2, 1, app.now);
         return;
     }
     if (r->host) {
         x = ui_key(t, x, y, "S", "start");
-        x = ui_key(t, x, y, "←→", "change seat");
-        x = ui_key(t, x, y, "B", "fill with bots");
+        x = ui_key(t, x, y, "←→", "seat");
+        x = ui_key(t, x, y, "B", "add bots");
         x = ui_key(t, x, y, "K", "remove");
     } else {
         x = ui_key(t, x, y, "R", my_ready(r) ? "not ready" : "ready");

@@ -40,7 +40,7 @@ void setup_defaults(Lobby *lobby, int lan)
     memset(lobby, 0, sizeof *lobby);
     lobby->rules = app.cfg.rules;
     if (lan) {
-        snprintf(lobby->room, sizeof lobby->room, "%s", app.cfg.name);
+        snprintf(lobby->room, sizeof lobby->room, "%s's room", app.cfg.name);
         lobby->turn_secs = app.cfg.turn_secs;
     }
     for (i = 0; i < LUDO_SEATS; i++) {
@@ -220,6 +220,7 @@ static void draw_setup(void *ctx)
     sel = form_selected(&s->side[s->focus]);
     if (sel && sel->help)
         ui_center(all, all.y + 19, t->text, COL_KEEP, 0, sel->help);
+    scr_fill(all.x, all.y + 21, all.w, 1, t->bg);
     x = all.x + 5;
     x = ui_key(t, x, all.y + 21, "↑↓", "select");
     x = ui_key(t, x, all.y + 21, "←→", "change");

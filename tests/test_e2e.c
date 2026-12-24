@@ -165,7 +165,7 @@ static void two_devices_play_over_the_network(void)
     snprintf(address, sizeof address, "127.0.0.1%.6s", line ? line : ":47650");
 
     g = start("Gustav", join_args, 100, 30);
-    CHECK(tty_wait_text(g, "Room: Hannah", WAIT));
+    CHECK(tty_wait_text(g, "Room: Hannah's room", WAIT));
     CHECK(tty_wait_text(h, "Gustav joined", WAIT));
     tty_send(g, "r");
     CHECK(tty_wait_text(h, "ready", WAIT));
