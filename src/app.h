@@ -79,6 +79,12 @@ void rules_summary(const LudoRules *r, char *out, int cap);
 int setup_screen(Lobby *lobby, int lan);
 void setup_defaults(Lobby *lobby, int lan);
 const char *bot_name(int seat);
+/* Step a seat through person, open, bot levels and empty. */
+void setup_change_seat(Lobby *lobby, int seat, int lan, int dir);
+const char *setup_seat_label(const Seat *s, int lan);
+/* NULL when the game can start, else what is missing. Open seats count only
+ * if with_open is set. */
+const char *setup_problem(const Lobby *lobby, int with_open);
 
 /* play.c */
 typedef enum { PLAY_LEAVE, PLAY_REMATCH, PLAY_LOBBY } PlayResult;
