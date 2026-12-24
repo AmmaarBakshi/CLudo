@@ -229,7 +229,7 @@ static double win_rate(AiLevel a, AiLevel b, const LudoRules *r, int games)
 }
 
 /* Every limit is at least three standard deviations above an even match, and
- * the rates measured over many more games lie well above it: 87%, 62%, 75%. */
+ * the rates measured over many more games lie well above it: 86%, 62%, 75%. */
 static void levels_differ_in_strength(void)
 {
     LudoRules r;
