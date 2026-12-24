@@ -116,7 +116,7 @@ static void a_game_can_be_saved_and_loaded(void)
     CHECK(click(t, "Load game"));
     CHECK(tty_wait_text(t, "Slot 2", WAIT));
     CHECK(click(t, "Slot 2"));
-    CHECK(tty_wait_text(t, "The game begins", WAIT));
+    CHECK(tty_wait_text(t, "The game goes on", WAIT));
     quit(t);
 }
 

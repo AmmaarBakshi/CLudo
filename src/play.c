@@ -1038,7 +1038,10 @@ PlayResult play_match(Match *m)
     board_view_init(&p->view);
     show_positions(p);
     show_pending_die(p);
-    log_add(p, p->shown.turn, 0, "The game begins. Good luck!");
+    log_add(p, p->shown.turn, 0,
+            p->shown.turn_no > 1 || p->shown.die || p->shown.sixes
+                ? "The game goes on. Good luck!"
+                : "The game begins. Good luck!");
     app_set_scene(play_scene, p);
 
     while (!app.quit) {
