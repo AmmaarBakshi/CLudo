@@ -485,6 +485,7 @@ static void a_dropped_player_comes_back(void)
 {
     uint8_t ticket[LAN_TICKET];
     LudoGame g;
+    int i;
     set_up();
     CHECK_INT(join(0, "Ada", 1), 1);
     CHECK_INT(join(1, "Bob", 2), 2);
@@ -500,7 +501,9 @@ static void a_dropped_player_comes_back(void)
     CHECK_INT(lan_host_lobby(host)->seat[1].kind, SEAT_REMOTE);
     CHECK_INT(lan_host_lobby(host)->seat[1].online, 0);
     CHECK_STR(lan_host_lobby(host)->seat[1].name, "Ada");
-    CHECK(client_sees(1, LAN_LOBBY));
+    /* Lobbies from before the drop may still be on their way. */
+    for (i = 0; i < 5 && lan_client_lobby(client[1])->seat[1].online; i++)
+        CHECK(client_sees(1, LAN_LOBBY));
     CHECK_INT(lan_client_lobby(client[1])->seat[1].online, 0);
 
     client[0] = dial("Somebody", 3, ticket);
