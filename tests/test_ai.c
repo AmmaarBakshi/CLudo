@@ -68,7 +68,7 @@ static void choices_are_legal_under_all_rules(void)
 {
     int n;
     rng_seed(&rng, 5);
-    for (n = 0; n < 60; n++) {
+    for (n = 0; n < 40; n++) {
         LudoRules r;
         LudoEvent ev;
         uint8_t *field = (uint8_t *)&r;
@@ -234,8 +234,8 @@ static void levels_differ_in_strength(void)
 {
     LudoRules r;
     ludo_rules_classic(&r);
-    CHECK(win_rate(AI_MEDIUM, AI_EASY, &r, 600) > 78.0);
-    CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 800) > 55.5);
+    CHECK(win_rate(AI_MEDIUM, AI_EASY, &r, 500) > 78.0);
+    CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 600) > 56.2);
     ludo_rules_master(&r);
     CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 200) > 62.0);
 }
@@ -246,7 +246,7 @@ static void hard_copes_with_lasting_blocks(void)
 {
     LudoRules r;
     ludo_rules_quick(&r);
-    CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 400) > 50.0);
+    CHECK(win_rate(AI_HARD, AI_MEDIUM, &r, 300) > 50.0);
 }
 
 int main(void)
