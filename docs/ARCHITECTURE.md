@@ -57,3 +57,7 @@ Settings, statistics and saved games are text files in
 `$CLUDO_HOME`. They are written to a temporary file first and then moved into
 place, so a crash cannot leave half a file. Saves carry a checksum and are
 validated before use.
+
+All text and paths inside the program are UTF-8. Only `plat.c` and the
+`term_*` files convert to what the system wants. `widths.h` knows how many
+columns each Unicode character takes.
