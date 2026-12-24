@@ -460,7 +460,7 @@ static void draw_player(const Play *p, Rect in, int y, int seat)
     scr_text(in.x, y, t->seat[seat], bg, 0, "▌");
     scr_text(in.x, y + 1, t->seat[seat], bg, 0, "▌");
     if (on_turn && app.now / 400 % 2)
-        scr_text(in.x + 1, y, t->accent, bg, ATTR_BOLD, "▶");
+        scr_text(in.x + 1, y, t->accent, bg, ATTR_BOLD, "►");
     ui_fit(in.x + 3, y, 17, t->seat_light[seat], bg, ATTR_BOLD,
            name_of(p, seat));
     if (g->rank[seat])

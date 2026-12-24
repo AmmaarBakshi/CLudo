@@ -139,7 +139,7 @@ static void seat_rows(Form *f, const Lobby *lobby, int lan)
         form_add(f, ROW_GAP, 0, "", NULL);
     }
     form_add(f, ROW_ACTION, ID_START,
-             lan ? "▶ Open the room" : "▶ Start the game",
+             lan ? "► Open the room" : "► Start the game",
              lan ? "Others can join as soon as the room is open."
                  : "The starting colour is chosen at random.");
 }
