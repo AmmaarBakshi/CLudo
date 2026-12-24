@@ -720,7 +720,7 @@ static size_t tty_quote(char *out, const char *arg)
 static char *tty_command_line(const char *const argv[])
 {
     size_t cap = 1, n = 0;
-    char *line;
+    char *line, *p;
     int i;
     for (i = 0; argv[i]; i++)
         cap += strlen(argv[i]) * 2 + 3;
@@ -729,6 +729,10 @@ static char *tty_command_line(const char *const argv[])
         if (i)
             line[n++] = ' ';
         n += tty_quote(line + n, argv[i]);
+        /* "./cludo" is only found when written ".\cludo". */
+        for (p = line; i == 0 && p < line + n; p++)
+            if (*p == '/')
+                *p = '\\';
     }
     if (line)
         line[n] = '\0';
