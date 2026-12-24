@@ -297,6 +297,8 @@ static void ghost_and_flash_show(void)
         BoardView v;
         char *plain, *ghost, *flash;
         setup(&v, sizes[s]);
+        /* Landing on an opponent must show just as well. */
+        v.pos[LUDO_GREEN][0] = s == 1 ? 39 : LUDO_YARD;
         v.pick_color = LUDO_RED;
         v.pick_mask = 1;
         v.pick_sel = 0;
