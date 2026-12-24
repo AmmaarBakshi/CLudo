@@ -16,10 +16,10 @@ static const Theme themes[] = {
         .sel_bg = 0x7C96FF, .sel_fg = 0x0B1020,
         .good = 0x5FE3A1, .warn = 0xFFB454, .bad = 0xFF7584,
         .cell_a = 0x303B60, .cell_b = 0x273152,
-        .board = 0x121930, .star = 0xFFD97A,
+        .board = 0x121930, .star = 0xDDE4FF,
         .die_face = 0xF6F3EA, .die_pip = 0x1B2138, .die_edge = 0xBDB7A6,
         .seat = {0xFF5263, 0x3DDC84, 0xFFC93C, 0x4DA3FF},
-        .seat_dark = {0x74213A, 0x17603F, 0x7A5A12, 0x1F4A8A},
+        .seat_dark = {0x7A213B, 0x17633F, 0x8A6210, 0x204D92},
         .seat_light = {0xFF9AA5, 0x9CF2C1, 0xFFE38F, 0xA3CFFF},
     },
     {   /* Warm paper and clean primary colours. */
