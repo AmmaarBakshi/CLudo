@@ -427,7 +427,7 @@ static Layout layout(void)
             break;
         l.size = (BoardSize)(l.size - 1);
     }
-    side = w - bw - 2;
+    side = w - bw - 1;
     if (side > SIDE_MAX)
         side = SIDE_MAX;
     total = bw + 1 + side;
@@ -635,7 +635,7 @@ static void draw_keys(const Play *p, Rect r)
     }
     x = ui_key(t, r.x, y + 1, "Esc", "menu");
     x = ui_key(t, x, y + 1, "F", "speed");
-    ui_key(t, x, y + 1, "C", "colours");
+    ui_key(t, x, y + 1, "C", "theme");
     if (match_is_lan(p->m))
         ui_key(t, r.x, y + 2, "T", "chat");
 }
@@ -762,7 +762,8 @@ static int game_menu(Play *p)
                                 match_is_host(p->m)
                                     ? "You are the host: the game ends for "
                                       "everybody."
-                                    : "A bot will play for you.",
+                                    : "A bot will play for you. You cannot "
+                                      "come back into this game.",
                                 "Leave", "Stay");
     }
     if (leave && !lan)
