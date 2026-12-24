@@ -46,6 +46,12 @@ static void quit(Tty *t)
     tty_close(t);
 }
 
+/* Click a text as soon as it is on the screen. */
+static int click(Tty *t, const char *text)
+{
+    return tty_wait_text(t, text, WAIT) && tty_click_text(t, text);
+}
+
 static void esc(Tty *t)
 {
     tty_send(t, TTY_ESC);
@@ -56,19 +62,19 @@ static void pages_open_and_close(void)
 {
     Tty *t = start("Pages", NULL, 80, 24);
     CHECK(tty_wait_text(t, "Quick game", WAIT));
-    CHECK(tty_click_text(t, "How to play"));
+    CHECK(click(t, "How to play"));
     CHECK(tty_wait_text(t, "The goal", WAIT));
     tty_send(t, TTY_RIGHT);
     CHECK(tty_wait_text(t, "Capturing and safety", WAIT));
     esc(t);
     CHECK(tty_wait_gone(t, "Capturing and safety", WAIT));
-    CHECK(tty_click_text(t, "Statistics"));
+    CHECK(click(t, "Statistics"));
     CHECK(tty_wait_text(t, "Against bots", WAIT));
     esc(t);
     CHECK(tty_wait_gone(t, "Against bots", WAIT));
-    CHECK(tty_click_text(t, "Settings"));
+    CHECK(click(t, "Settings"));
     CHECK(tty_wait_text(t, "Midnight", WAIT));
-    CHECK(tty_click_text(t, "Theme"));
+    CHECK(click(t, "Theme"));
     CHECK(tty_wait_gone(t, "Midnight", WAIT));
     esc(t);
     CHECK(tty_wait_gone(t, "Animation speed", WAIT));
@@ -92,24 +98,24 @@ static void a_game_can_be_saved_and_loaded(void)
     static const char *const seed[] = {"--seed", "3", NULL};
     Tty *t = start("Saver", seed, 100, 30);
     CHECK(tty_wait_text(t, "Quick game", WAIT));
-    CHECK(tty_click_text(t, "Play on this device"));
+    CHECK(click(t, "Play on this device"));
     CHECK(tty_wait_text(t, "House rules", WAIT));
-    CHECK(tty_click_text(t, "Start the game"));
+    CHECK(click(t, "Start the game"));
     CHECK(tty_wait_text(t, "Press SPACE to roll", WAIT));
     tty_send(t, " ");
     CHECK(tty_wait_text(t, "rolled", WAIT));
     CHECK(tty_wait_text(t, "SPACE", WAIT));
     esc(t);
     CHECK(tty_wait_text(t, "Paused", WAIT));
-    CHECK(tty_click_text(t, "Save game"));
+    CHECK(click(t, "Save game"));
     CHECK(tty_wait_text(t, "2: ", WAIT));
-    CHECK(tty_click_text(t, "2: "));
+    CHECK(click(t, "2: "));
     CHECK(tty_wait_text(t, "Game saved", WAIT));
-    CHECK(tty_click_text(t, "Main menu"));
+    CHECK(click(t, "Main menu"));
     CHECK(tty_wait_text(t, "Continue", WAIT));
-    CHECK(tty_click_text(t, "Load game"));
+    CHECK(click(t, "Load game"));
     CHECK(tty_wait_text(t, "Slot 2", WAIT));
-    CHECK(tty_click_text(t, "Slot 2"));
+    CHECK(click(t, "Slot 2"));
     CHECK(tty_wait_text(t, "The game begins", WAIT));
     quit(t);
 }
@@ -121,7 +127,7 @@ static void a_whole_game_reaches_the_results(void)
     Tty *t = start("Winner", seed, 120, 30);
     int i, done = 0;
     CHECK(tty_wait_text(t, "Quick game", WAIT));
-    CHECK(tty_click_text(t, "Play on this device"));
+    CHECK(click(t, "Play on this device"));
     CHECK(tty_wait_text(t, "House rules", WAIT));
     tty_send(t, TTY_TAB TTY_RIGHT); /* the Quick rule set */
     CHECK(tty_wait_text(t, "Quick", WAIT));
