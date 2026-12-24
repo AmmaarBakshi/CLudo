@@ -172,8 +172,8 @@ static void hang_up(LanClient *c, const char *why)
 
 static void hang_up_dial(LanClient *c, NetStatus status)
 {
-    const char *format = "%s does not answer. Are both devices on the same "
-                         "Wi-Fi?";
+    const char *format = "%s does not answer. Check the Wi-Fi and the host's "
+                         "firewall";
     char why[LAN_CHAT_CAP + SHOWN_CAP];
     if (status == NET_REFUSED)
         format = "No game is running at %s";
