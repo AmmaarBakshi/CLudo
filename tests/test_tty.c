@@ -575,6 +575,17 @@ static int line_editing(const Tty *t)
            (io.c_lflag & ECHO) && (io.c_oflag & OPOST);
 }
 
+/* Job control differs between shells, so show the evidence on a failure. */
+static void show_state(Tty *t)
+{
+    char *screen = tty_dump(t, 0);
+    printf("  ---- screen ----\n%s\n  ---- processes ----\n",
+           screen ? screen : "");
+    free(screen);
+    if (system("ps -A -o pid,ppid,pgid,tpgid,stat,args | grep '[t]est_tty'"))
+        printf("  (none)\n");
+}
+
 /* A shell with job control, as in real life: Ctrl-Z, bg (which must stop us
  * again instead of letting us draw over the shell), then fg. */
 static void suspending_and_resuming(void)
@@ -589,7 +600,10 @@ static void suspending_and_resuming(void)
     CHECK(tty_wait_text(t, "log:.", 5000));
     CHECK(!line_editing(t));
     tty_send(t, "\x1a");
-    CHECK(tty_wait_text(t, "stopped", 3000));
+    if (!tty_wait_text(t, "stopped", 3000)) {
+        CHECK(!"the shell never got the terminal back");
+        show_state(t);
+    }
     CHECK_INT(tty_alt_screen(t), 0);
     CHECK_INT(tty_cursor(t, NULL, NULL), 1);
     CHECK(line_editing(t));
