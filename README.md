@@ -38,8 +38,8 @@ You need a C compiler, nothing else.
 ```bat
 git clone https://github.com/AmmaarBakshi/CLudo.git
 cd CLudo
-build.bat
-cludo
+.\build.bat
+.\cludo
 ```
 
 If you have no compiler: `winget install BrechtSanders.WinLibs.POSIX.UCRT`,
