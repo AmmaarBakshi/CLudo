@@ -569,6 +569,14 @@ static void emit_move(Buffer *b, int cur_x, int cur_y, int x, int y)
     emit_str(b, seq);
 }
 
+/* Characters that take one column everywhere: Latin, Greek and Cyrillic
+ * letters, and the symbols this program draws with. */
+static int well_known(uint32_t ch)
+{
+    return ch < 0x300 || (ch >= 0x370 && ch < 0x530) ||
+           (ch >= 0x2010 && ch < 0x2700);
+}
+
 void scr_present(void)
 {
     static const char begin[] = "\x1b[?2026h"; /* synchronized output */
@@ -591,9 +599,10 @@ void scr_present(void)
             emit_move(&out, cur_x, cur_y, x, y);
             emit_style(&out, &now, &s);
             emit_glyph(&out, s.ch);
-            /* In the last column terminals disagree about where the cursor
-             * is now, so forget it. */
-            cur_x = x + 1 < grid_w ? x + 1 : -1;
+            /* Terminals disagree about where the cursor is now in the last
+             * column, and after rare characters, whose width depends on the
+             * Unicode version and the font. So forget it. */
+            cur_x = x + 1 < grid_w && well_known(s.ch) ? x + 1 : -1;
             cur_y = y;
         }
     }
