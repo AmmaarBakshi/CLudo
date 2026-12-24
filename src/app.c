@@ -40,6 +40,21 @@ void app_apply_config(void)
     scr_invalidate();
 }
 
+int app_save_config(void)
+{
+    Config c = app.cfg;
+    if (app.cfg_locked)
+        return -1;
+    /* What still is as the command line set it was meant for this time only. */
+    if (strcmp(c.name, app.given.name) == 0)
+        text_copy(c.name, sizeof c.name, app.file.name);
+    if (c.theme == app.given.theme)
+        c.theme = app.file.theme;
+    if (c.ascii == app.given.ascii)
+        c.ascii = app.file.ascii;
+    return config_save(&c);
+}
+
 void app_set_scene(void (*scene)(void *), void *ctx)
 {
     app.scene = scene ? scene : app_backdrop;

@@ -271,7 +271,7 @@ int setup_screen(Lobby *lobby, int lan)
     }
     if (result) { /* remember the rules for next time */
         app.cfg.rules = lobby->rules;
-        config_save(&app.cfg);
+        app_save_config();
     }
     app_set_scene(NULL, NULL);
     return result && !app.quit;

@@ -528,7 +528,7 @@ static void join_address(const char *address)
     }
     if (wait_for_welcome(room.client, address)) {
         text_copy(app.cfg.last_address, sizeof app.cfg.last_address, address);
-        config_save(&app.cfg);
+        app_save_config();
         while (guest_room(&room)) {
             Match *m = match_new_client(room.client, &room.game,
                                         app.cfg.name);

@@ -18,7 +18,10 @@
 #define APP_MIN_H 24
 
 typedef struct {
-    Config cfg;
+    Config cfg;       /* what is in effect                                */
+    Config file;      /* as it was loaded                                 */
+    Config given;     /* after applying the command line                  */
+    int cfg_locked;   /* the file could not be read: do not overwrite it  */
     Stats stats;
     const Theme *t;
     uint64_t now;     /* time of the current frame                        */
@@ -39,6 +42,7 @@ extern App app;
 int app_start(void);             /* 0 ok, -1 no usable terminal            */
 void app_stop(void);
 void app_apply_config(void);     /* theme, ASCII mode                      */
+int app_save_config(void);       /* without one-off command line options   */
 
 /* Present the frame and wait briefly for input. 1 = key filled in. */
 int app_step(Key *k);

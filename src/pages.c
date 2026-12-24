@@ -133,7 +133,7 @@ void page_settings(void)
             break;
         settings_change(sel->id, a == FORM_PREV ? -1 : 1);
     }
-    if (config_save(&app.cfg) != 0)
+    if (app_save_config() != 0)
         app_toast("Settings could not be saved");
 }
 

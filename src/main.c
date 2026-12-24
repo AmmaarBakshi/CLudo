@@ -6,6 +6,7 @@
 
 #include "ai.h"
 #include "app.h"
+#include "plat.h"
 #include "text.h"
 
 typedef struct {
@@ -266,6 +267,7 @@ static void usage(void)
          "  --color MODE       mono, 16, 256 or true (default: detected)\n"
          "  --ascii            use only plain ASCII characters\n"
          "  --seed NUMBER      repeatable dice for local games\n"
+         "                     (options are not remembered, settings are)\n"
          "  --version, --help\n"
          "\n"
          "Settings, statistics and saves are kept in your user profile;\n"
@@ -362,16 +364,21 @@ int main(int argc, char **argv)
     if (code >= 0)
         return code;
 
-    config_load(&app.cfg);
+    app.cfg_locked = config_load(&app.cfg) != 0;
+    app.file = app.cfg;
     stats_load(&app.stats);
-    if (o.name)
-        text_clean(app.cfg.name, sizeof app.cfg.name, o.name);
+    if (o.name) {
+        char name[128];
+        plat_argument(name, sizeof name, o.name);
+        text_clean(app.cfg.name, sizeof app.cfg.name, name);
+    }
     if (!app.cfg.name[0])
         text_copy(app.cfg.name, sizeof app.cfg.name, "Player");
     if (o.theme)
         app.cfg.theme = (uint8_t)find_theme(o.theme);
     if (o.ascii)
         app.cfg.ascii = 1;
+    app.given = app.cfg;
 
     if (app_start() != 0) {
         fputs("cludo: this needs an interactive terminal.\n"
