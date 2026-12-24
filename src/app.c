@@ -104,18 +104,9 @@ static void draw_too_small(void)
     ui_center(all, y + 1, t->dim, t->bg, 0, line);
 }
 
-int app_step(Key *k)
+/* 1 = a key for the caller; resizing and quitting are dealt with here. */
+static int accept_key(const Key *k)
 {
-    int got;
-    if (scr_width() < APP_MIN_W || scr_height() < APP_MIN_H)
-        draw_too_small();
-    else
-        draw_toast();
-    scr_present();
-    got = term_read_key(k, FRAME_MS);
-    app.now = plat_now_ms();
-    if (!got)
-        return 0;
     if (k->type == KEY_RESIZE) {
         int w, h;
         term_size(&w, &h);
@@ -127,6 +118,26 @@ int app_step(Key *k)
         return 0;
     }
     return 1;
+}
+
+int app_step(Key *k)
+{
+    static uint64_t shown_at;
+    int got;
+    app.now = plat_now_ms();
+    /* Keys that are already waiting come first. Otherwise somebody holding a
+     * key down would fill the queue faster than frames can empty it. */
+    if (app.now - shown_at < FRAME_MS && term_read_key(k, 0))
+        return accept_key(k);
+    if (scr_width() < APP_MIN_W || scr_height() < APP_MIN_H)
+        draw_too_small();
+    else
+        draw_toast();
+    scr_present();
+    shown_at = app.now;
+    got = term_read_key(k, FRAME_MS);
+    app.now = plat_now_ms();
+    return got && accept_key(k);
 }
 
 Rect app_dialog(const char *title, int w, int h)
