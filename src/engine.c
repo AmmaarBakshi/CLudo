@@ -413,3 +413,196 @@ int ludo_move(LudoGame *g, int token, LudoEvent *ev)
     }
     return 0;
 }
+
+/* ---- hashing ---------------------------------------------------------- */
+
+typedef struct {
+    uint32_t h;
+} Fnv;
+
+static void fnv_u8(Fnv *f, unsigned byte)
+{
+    f->h = (f->h ^ (byte & 0xFFu)) * UINT32_C(16777619);
+}
+
+/* Fields are fed one by one, in a fixed byte order, so that neither struct
+ * padding nor endianness can make two peers disagree. Statistics are left out:
+ * they do not influence play. */
+uint32_t ludo_hash(const LudoGame *g)
+{
+    const LudoRules *r = &g->rules;
+    Fnv f = {UINT32_C(2166136261)};
+    int c, t, shift;
+
+    fnv_u8(&f, r->release_on_one);
+    fnv_u8(&f, r->safe_stars);
+    fnv_u8(&f, r->blocks);
+    fnv_u8(&f, r->bonus_capture);
+    fnv_u8(&f, r->bonus_home);
+    fnv_u8(&f, r->three_sixes);
+    fnv_u8(&f, r->capture_to_enter);
+    fnv_u8(&f, r->teams);
+    fnv_u8(&f, r->tokens_to_win);
+    fnv_u8(&f, r->start_out);
+    for (c = 0; c < LUDO_SEATS; c++) {
+        fnv_u8(&f, g->seated[c]);
+        fnv_u8(&f, g->has_captured[c]);
+        fnv_u8(&f, g->rank[c]);
+        for (t = 0; t < LUDO_TOKENS; t++)
+            fnv_u8(&f, (unsigned)(g->pos[c][t] - LUDO_YARD));
+    }
+    fnv_u8(&f, g->ranked);
+    fnv_u8(&f, g->turn);
+    fnv_u8(&f, g->phase);
+    fnv_u8(&f, g->die);
+    fnv_u8(&f, g->sixes);
+    for (shift = 0; shift < 32; shift += 8)
+        fnv_u8(&f, g->turn_no >> shift);
+    return f.h;
+}
+
+/* ---- validation ------------------------------------------------------- */
+
+static int valid_rules(const LudoRules *r)
+{
+    LudoRules clamped = *r;
+    ludo_rules_clamp(&clamped);
+    /* Every member is a uint8_t, so the struct has no padding to compare. */
+    return memcmp(&clamped, r, sizeof clamped) == 0;
+}
+
+/* Ranges only: after this it is safe to index arrays with these fields. */
+static int valid_ranges(const LudoGame *g)
+{
+    int c, t, seats = 0;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        if (g->seated[c] > 1 || g->has_captured[c] > 1 ||
+            g->rank[c] > LUDO_SEATS)
+            return 0;
+        for (t = 0; t < LUDO_TOKENS; t++)
+            if (g->pos[c][t] < LUDO_YARD || g->pos[c][t] > LUDO_HOME)
+                return 0;
+        seats += g->seated[c];
+    }
+    return seats >= (g->rules.teams ? LUDO_SEATS : 2) &&
+           g->ranked <= LUDO_SEATS && g->turn < LUDO_SEATS &&
+           g->phase <= LUDO_PH_OVER && g->die <= 6 && g->turn_no >= 1;
+}
+
+static int valid_empty_seat(const LudoGame *g, int color)
+{
+    const LudoSeatStats *st = &g->stats[color];
+    int t;
+    for (t = 0; t < LUDO_TOKENS; t++)
+        if (g->pos[color][t] != LUDO_YARD)
+            return 0;
+    return !g->has_captured[color] && !g->rank[color] && !st->rolls &&
+           !st->sixes && !st->captures && !st->losses && !st->steps;
+}
+
+static int valid_seat(const LudoGame *g, int color)
+{
+    int t;
+    if (!g->seated[color])
+        return valid_empty_seat(g, color);
+    if (ludo_home_count(g, color) > g->rules.tokens_to_win ||
+        g->stats[color].sixes > g->stats[color].rolls)
+        return 0;
+    /* Without a capture the home column cannot have been entered. */
+    if (g->rules.capture_to_enter && !g->has_captured[color])
+        for (t = 0; t < LUDO_TOKENS; t++)
+            if (g->pos[color][t] >= LUDO_COLUMN)
+                return 0;
+    return 1;
+}
+
+/* Opposing tokens never share a square unless it is safe. */
+static int valid_squares(const LudoGame *g)
+{
+    int owner[LUDO_TRACK];
+    int c, t, i;
+    for (i = 0; i < LUDO_TRACK; i++)
+        owner[i] = -1;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        for (t = 0; t < LUDO_TOKENS; t++) {
+            i = ludo_track_index(c, g->pos[c][t]);
+            if (i < 0 || ludo_is_safe(g, i))
+                continue;
+            if (owner[i] >= 0 && !ludo_same_side(g, owner[i], c))
+                return 0;
+            owner[i] = c;
+        }
+    }
+    return 1;
+}
+
+static int valid_ranks_free(const LudoGame *g)
+{
+    int over = g->phase == LUDO_PH_OVER;
+    int c, seats = 0;
+    unsigned seen = 0;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        /* The last seat gets its rank by default, without being done. */
+        int earned = g->rank[c] && !(over && g->rank[c] == g->ranked);
+        if (!g->seated[c])
+            continue;
+        seats++;
+        if (g->rank[c])
+            seen |= 1u << (g->rank[c] - 1);
+        if (is_done(g, c) != earned)
+            return 0;
+    }
+    if (seen != (1u << g->ranked) - 1u) /* 1, 2, 3... without gaps */
+        return 0;
+    return over ? g->ranked == seats
+                : g->ranked <= seats - 2 && !g->rank[g->turn];
+}
+
+static int valid_ranks_teams(const LudoGame *g)
+{
+    int side, wins = 0;
+    for (side = 0; side < 2; side++) {
+        int a = side, b = ludo_partner(side);
+        int won = is_done(g, a) && is_done(g, b);
+        wins += won;
+        if (g->phase != LUDO_PH_OVER) {
+            if (won || g->rank[a] || g->rank[b])
+                return 0;
+        } else {
+            int hi = won ? 1 : 3;
+            if (!(g->rank[a] == hi && g->rank[b] == hi + 1) &&
+                !(g->rank[b] == hi && g->rank[a] == hi + 1))
+                return 0;
+        }
+    }
+    return g->phase == LUDO_PH_OVER ? wins == 1 && g->ranked == LUDO_SEATS
+                                    : g->ranked == 0;
+}
+
+static int valid_die(const LudoGame *g)
+{
+    if (g->rules.three_sixes && g->sixes > 2)
+        return 0;
+    switch (g->phase) {
+    case LUDO_PH_ROLL:
+        return g->die == 0;
+    case LUDO_PH_MOVE:
+        return g->die >= 1 && (g->die == 6) == (g->sixes > 0) &&
+               ludo_legal(g) != 0;
+    default:
+        return g->die == 0 && g->sixes == 0;
+    }
+}
+
+int ludo_valid(const LudoGame *g)
+{
+    int c;
+    if (!valid_rules(&g->rules) || !valid_ranges(g))
+        return 0;
+    for (c = 0; c < LUDO_SEATS; c++)
+        if (!valid_seat(g, c))
+            return 0;
+    return g->seated[g->turn] && valid_squares(g) &&
+           (g->rules.teams ? valid_ranks_teams(g) : valid_ranks_free(g)) &&
+           valid_die(g);
+}
