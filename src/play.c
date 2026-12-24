@@ -469,7 +469,7 @@ static void draw_player(const Play *p, Rect in, int y, int seat)
     else
         ui_right(right - 1, y, t->dim, bg, 0, seat_tag(p, seat));
     ui_bar(in.x + 3, y + 1, in.w - 15, ludo_progress(g, seat), t->seat[seat],
-           col_mix(bg, t->edge, 60));
+           col_mix(bg, t->edge, 35));
     for (i = 0; i < LUDO_TOKENS; i++)
         scr_text(right - 9 + i * 2, y + 1,
                  i < home ? t->seat_light[seat] : t->edge, bg, 0,
@@ -494,7 +494,8 @@ static void draw_players(const Play *p, Rect r)
 static void turn_text(const Play *p, char *head, char *body, int cap)
 {
     const LudoGame *g = &p->shown;
-    int seat = g->turn, me = actor(p);
+    int seat = g->turn;
+    int me = p->anim == AN_IDLE ? match_actor(p->m) : -1; /* also if paused */
     head[0] = body[0] = '\0';
     if (match_link(p->m) == LINK_RETRY) {
         snprintf(head, (size_t)cap, "Connection lost");
