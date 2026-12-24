@@ -574,11 +574,26 @@ static void blocks_stop_a_lapping_token(void)
 {
     fresh(ALL);
     g.rules.capture_to_enter = 1;
+    g.has_captured[B] = 1;
     put(R, 48, -1, -1, -1);
     put(B, 13, 13, -1, -1); /* on RED's start: only the yard ignores it */
     CHECK_INT(ludo_target(&g, R, 0, 3), ILLEGAL);
     CHECK_INT(ludo_target(&g, R, 0, 4), ILLEGAL);
     CHECK_INT(ludo_target(&g, R, 1, 6), 0);
+}
+
+/* BLUE's pair would shut YELLOW in for ever: its other tokens can circle the
+ * board without end, so BLUE would never have to open it. */
+static void lapping_colours_do_not_block(void)
+{
+    fresh(1u << Y | 1u << B);
+    g.rules.capture_to_enter = 1;
+    put(Y, 12, 12, 12, 12);
+    put(B, 0, 0, 4, 6);
+    CHECK_INT(ludo_target(&g, Y, 0, 1), 13);
+    CHECK_INT(ludo_target(&g, Y, 0, 2), 14);
+    g.has_captured[B] = 1;
+    CHECK_INT(ludo_target(&g, Y, 0, 1), ILLEGAL);
 }
 
 /* ---- finishing -------------------------------------------------------- */
@@ -859,6 +874,9 @@ static void valid_rejects_corruption(void)
     REJECTS(g.turn = 200);
     REJECTS(g.phase = 3);
     REJECTS(g.turn_no = 0);
+    REJECTS(g.turn_no = UINT32_MAX);     /* the next turn would wrap  */
+    REJECTS(g.stats[R].rolls = UINT32_MAX);
+    REJECTS(g.stats[G].steps = UINT32_MAX);
     REJECTS(g.stats[R].sixes = 1);       /* more sixes than rolls     */
     REJECTS(g.die = 3);                  /* already rolled?           */
     REJECTS(g.sixes = 3);
@@ -964,6 +982,7 @@ int main(void)
     RUN(a_capture_opens_the_column_for_the_colour);
     RUN(a_lapping_token_can_capture);
     RUN(blocks_stop_a_lapping_token);
+    RUN(lapping_colours_do_not_block);
     RUN(ranks_in_a_free_for_all);
     RUN(finishing_with_a_six_earns_nothing);
     RUN(fewer_tokens_to_win);

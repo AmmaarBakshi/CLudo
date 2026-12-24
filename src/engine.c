@@ -91,10 +91,15 @@ int ludo_same_side(const LudoGame *g, int a, int b)
     return a == b || (g->rules.teams && ludo_partner(a) == b);
 }
 
+/* Is the home column still closed to the colour, for want of a capture? */
+static int is_lapping(const LudoGame *g, int color)
+{
+    return g->rules.capture_to_enter && !g->has_captured[color];
+}
+
 int ludo_next_pos(const LudoGame *g, int color, int pos)
 {
-    if (pos == LUDO_TRACK_LAST && g->rules.capture_to_enter &&
-        !g->has_captured[color])
+    if (pos == LUDO_TRACK_LAST && is_lapping(g, color))
         return 0;
     return pos < LUDO_HOME ? pos + 1 : LUDO_HOME;
 }
@@ -142,21 +147,26 @@ int ludo_progress(const LudoGame *g, int color)
 
 /* ---- where tokens may go ---------------------------------------------- */
 
-/* Is the square closed to `color` by two tokens of one opposing colour?
- * Tokens of a colour that is done do not count: they would never move away,
- * and a wall that cannot be lifted could stop the game for good. */
+/* A block is fair because its owner runs out of other moves and has to open
+ * it. That is not so for a colour that is done (its tokens never move again)
+ * or lapping (its other tokens can circle for ever), and such a wall could
+ * stop the game for good. So those colours have no blocks. */
+static int can_block(const LudoGame *g, int color)
+{
+    return g->rules.blocks && !is_done(g, color) && !is_lapping(g, color);
+}
+
+/* Is the square closed to `color` by two tokens of one opposing colour? */
 static int is_blocked(const LudoGame *g, int color, int track)
 {
     int c, t;
-    if (!g->rules.blocks)
-        return 0;
     for (c = 0; c < LUDO_SEATS; c++) {
         int n = 0;
-        if (ludo_same_side(g, c, color))
+        if (ludo_same_side(g, c, color) || !can_block(g, c))
             continue;
         for (t = 0; t < LUDO_TOKENS; t++)
             n += ludo_track_index(c, g->pos[c][t]) == track;
-        if (n >= 2 && !is_done(g, c))
+        if (n >= 2)
             return 1;
     }
     return 0;
@@ -463,6 +473,9 @@ uint32_t ludo_hash(const LudoGame *g)
 
 /* ---- validation ------------------------------------------------------- */
 
+/* Far beyond any real game, and far from where a counter would wrap. */
+#define COUNT_LIMIT UINT32_C(1000000000)
+
 static int valid_rules(const LudoRules *r)
 {
     LudoRules clamped = *r;
@@ -471,13 +484,20 @@ static int valid_rules(const LudoRules *r)
     return memcmp(&clamped, r, sizeof clamped) == 0;
 }
 
+static int valid_stats(const LudoSeatStats *st)
+{
+    return st->rolls < COUNT_LIMIT && st->sixes <= st->rolls &&
+           st->captures < COUNT_LIMIT && st->losses < COUNT_LIMIT &&
+           st->steps < COUNT_LIMIT;
+}
+
 /* Ranges only: after this it is safe to index arrays with these fields. */
 static int valid_ranges(const LudoGame *g)
 {
     int c, t, seats = 0;
     for (c = 0; c < LUDO_SEATS; c++) {
         if (g->seated[c] > 1 || g->has_captured[c] > 1 ||
-            g->rank[c] > LUDO_SEATS)
+            g->rank[c] > LUDO_SEATS || !valid_stats(&g->stats[c]))
             return 0;
         for (t = 0; t < LUDO_TOKENS; t++)
             if (g->pos[c][t] < LUDO_YARD || g->pos[c][t] > LUDO_HOME)
@@ -486,7 +506,8 @@ static int valid_ranges(const LudoGame *g)
     }
     return seats >= (g->rules.teams ? LUDO_SEATS : 2) &&
            g->ranked <= LUDO_SEATS && g->turn < LUDO_SEATS &&
-           g->phase <= LUDO_PH_OVER && g->die <= 6 && g->turn_no >= 1;
+           g->phase <= LUDO_PH_OVER && g->die <= 6 &&
+           g->turn_no >= 1 && g->turn_no < COUNT_LIMIT;
 }
 
 static int valid_empty_seat(const LudoGame *g, int color)
@@ -505,11 +526,10 @@ static int valid_seat(const LudoGame *g, int color)
     int t;
     if (!g->seated[color])
         return valid_empty_seat(g, color);
-    if (ludo_home_count(g, color) > g->rules.tokens_to_win ||
-        g->stats[color].sixes > g->stats[color].rolls)
+    if (ludo_home_count(g, color) > g->rules.tokens_to_win)
         return 0;
     /* Without a capture the home column cannot have been entered. */
-    if (g->rules.capture_to_enter && !g->has_captured[color])
+    if (is_lapping(g, color))
         for (t = 0; t < LUDO_TOKENS; t++)
             if (g->pos[color][t] >= LUDO_COLUMN)
                 return 0;
