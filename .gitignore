@@ -1,0 +1,10 @@
+/build/
+*.o
+*.obj
+*.exe
+*.pdb
+*.ilk
+/cludo
+.vscode/
+.idea/
+*.swp
