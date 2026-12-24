@@ -146,13 +146,15 @@ static void a_whole_game_reaches_the_results(void)
 }
 
 /* Two programs on this machine: one hosts, the other joins and chats. */
-static void two_devices_play_over_the_network(void)
+/* A host and a guest who is ready, both in the host's room. */
+static void open_room(Tty **host, const char *host_name,
+                      Tty **guest, const char *guest_name)
 {
     static const char *const host_args[] = {"--host", NULL};
-    char address[40] = "127.0.0.1:";
+    char address[40] = "127.0.0.1:", text[64];
     const char *join_args[] = {"--join", address, NULL};
-    Tty *h = start("Hannah", host_args, 120, 30), *g;
-    int x = 0, y = 0, i;
+    Tty *h = start(host_name, host_args, 120, 30), *g;
+    int x = 0, y = 0;
     const char *line;
 
     CHECK(tty_wait_text(h, "Open the room", WAIT));
@@ -164,11 +166,23 @@ static void two_devices_play_over_the_network(void)
     line = strstr(line, ":476");
     snprintf(address, sizeof address, "127.0.0.1%.6s", line ? line : ":47650");
 
-    g = start("Gustav", join_args, 100, 30);
-    CHECK(tty_wait_text(g, "Room: Hannah's room", WAIT));
-    CHECK(tty_wait_text(h, "Gustav joined", WAIT));
+    g = start(guest_name, join_args, 100, 30);
+    snprintf(text, sizeof text, "Room: %s's room", host_name);
+    CHECK(tty_wait_text(g, text, WAIT));
+    snprintf(text, sizeof text, "%s joined", guest_name);
+    CHECK(tty_wait_text(h, text, WAIT));
+    CHECK(tty_wait_text(h, "not ready", WAIT));
     tty_send(g, "r");
-    CHECK(tty_wait_text(h, "ready", WAIT));
+    CHECK(tty_wait_gone(h, "not ready", WAIT));
+    *host = h;
+    *guest = g;
+}
+
+static void two_devices_play_over_the_network(void)
+{
+    Tty *h, *g;
+    int i;
+    open_room(&h, "Hannah", &g, "Gustav");
     tty_send(g, "thello there" TTY_ENTER);
     CHECK(tty_wait_text(h, "Gustav: hello there", WAIT));
     CHECK(tty_wait_text(g, "Gustav: hello there", WAIT));
@@ -192,16 +206,78 @@ static void two_devices_play_over_the_network(void)
     quit(h);
 }
 
+/* The host leaves on purpose: nothing to reconnect to, so say so at once. */
+static void guests_learn_that_the_host_left(void)
+{
+    Tty *h, *g;
+    open_room(&h, "Harald", &g, "Greta");
+    tty_send(h, "s");
+    CHECK(tty_wait_text(g, "Log and chat", WAIT));
+    CHECK(tty_wait_text(h, "Log and chat", WAIT));
+    esc(h);
+    CHECK(click(h, "Leave the game"));
+    CHECK(tty_wait_text(h, "Stay", WAIT));
+    tty_send(h, TTY_LEFT TTY_ENTER); /* "Stay" is preselected */
+    CHECK(tty_wait_text(g, "The host closed the game", 5000));
+    quit(g);
+    quit(h);
+}
+
+/* The dots of the die on display. */
+static int die_dots(Tty *t)
+{
+    char *screen = tty_dump(t, 0), *from, *to;
+    int dots = 0;
+    from = screen ? strstr(screen, " Dice ") : NULL;
+    to = from ? strstr(from, " Log ") : NULL;
+    if (to) {
+        *to = '\0';
+        while ((from = strstr(from, "\xE2\x97\x8F")) != NULL) {
+            dots++;
+            from += 3;
+        }
+    }
+    free(screen);
+    return dots;
+}
+
+/* Roll, leave before moving, continue: the die must still show the roll. */
+static void a_rolled_die_survives_leaving(void)
+{
+    static const char *const seed[] = {"--seed", "4", NULL};
+    Tty *t = start("Dora", seed, 100, 30);
+    int i, dots;
+    CHECK(click(t, "Play on this device"));
+    CHECK(click(t, "Start the game"));
+    CHECK(tty_wait_text(t, "SPACE to roll", WAIT));
+    for (i = 0; i < 400 && !tty_find(t, "Choose a token", NULL, NULL); i++) {
+        if (tty_find(t, "SPACE to roll", NULL, NULL) ||
+            tty_find(t, "again: SPACE", NULL, NULL))
+            tty_send(t, " ");
+        tty_pump(t, 40);
+    }
+    CHECK(tty_find(t, "Choose a token", NULL, NULL));
+    dots = die_dots(t);
+    CHECK(dots >= 1 && dots <= 6);
+    esc(t);
+    CHECK(click(t, "Main menu"));
+    CHECK(click(t, "Continue"));
+    CHECK(tty_wait_text(t, "Choose a token", WAIT));
+    CHECK_INT(die_dots(t), dots);
+    quit(t);
+}
+
 int main(int argc, char **argv)
 {
     static void (*const tests[])(void) = {
         pages_open_and_close, small_window_asks_for_space,
         a_game_can_be_saved_and_loaded, a_whole_game_reaches_the_results,
-        two_devices_play_over_the_network
+        two_devices_play_over_the_network, guests_learn_that_the_host_left,
+        a_rolled_die_survives_leaving
     };
     /* A number runs one test alone, so they can run side by side. */
     if (argc > 1) {
-        tests[(argv[1][0] - '0') % 5]();
+        tests[(unsigned)(argv[1][0] - '0') % (sizeof tests / sizeof *tests)]();
         return CHECK_REPORT(argv[1]);
     }
     RUN(pages_open_and_close);
@@ -209,5 +285,7 @@ int main(int argc, char **argv)
     RUN(a_game_can_be_saved_and_loaded);
     RUN(a_whole_game_reaches_the_results);
     RUN(two_devices_play_over_the_network);
+    RUN(guests_learn_that_the_host_left);
+    RUN(a_rolled_die_survives_leaving);
     return CHECK_REPORT("e2e");
 }
