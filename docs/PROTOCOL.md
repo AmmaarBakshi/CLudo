@@ -74,6 +74,9 @@ WELCOME contains a random ticket. If the connection breaks during a game, the
 seat is kept and a bot plays for it. A client that says HELLO with the ticket
 gets the seat back and receives START with the current state.
 
+This is only for connections that broke. After REFUSE or BYE the other side
+meant to end it, so the client shows the reason and does not try again.
+
 ## Finding games
 
 Every second, a searching client sends a 64-byte UDP packet to ports 47650 to
