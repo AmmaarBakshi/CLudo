@@ -18,8 +18,7 @@ static uint32_t noise(void)
 static void fill_lobby(Lobby *l)
 {
     memset(l, 0, sizeof *l);
-    strcpy(l->room, "Friday night, room for 24");
-    l->room[24] = '\0';
+    strcpy(l->room, "Friday night room for 24"); /* as long as it can be */
     ludo_rules_classic(&l->rules);
     l->turn_secs = 30;
     l->playing = 1;
