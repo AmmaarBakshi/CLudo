@@ -101,7 +101,8 @@ static int sgr_mouse(const KeyDecoder *d, unsigned char final, Key *k)
     if (i >= d->len || d->buf[i++] != ';')
         return 0;
     y = param(d, &i);
-    if (i != d->len || x < 1 || y < 1 || final != 'M')
+    if (i != d->len || x < 1 || y < 1 || x > 9999 || y > 9999 ||
+        final != 'M')
         return 0;
 
     button &= ~(4 | 8 | 16); /* Shift, Alt and Ctrl do not matter */
@@ -287,7 +288,7 @@ ColorDepth keys_depth_guess(EnvFn env)
         "direct", "truecolor", "kitty", "ghostty", "alacritty", "wezterm",
         "foot"
     };
-    const char *v = env("COLORTERM"), *term = env("TERM");
+    const char *v = env("COLORTERM"); /* each call may reuse one buffer */
     size_t i;
 
     if (has(v, "truecolor") || has(v, "24bit"))
@@ -298,13 +299,14 @@ ColorDepth keys_depth_guess(EnvFn env)
     v = env("TERM_PROGRAM");
     if (has(v, "iTerm") || has(v, "vscode") || has(v, "WezTerm"))
         return DEPTH_TRUE;
+    v = env("TERM");
     for (i = 0; i < sizeof true_terms / sizeof true_terms[0]; i++)
-        if (has(term, true_terms[i]))
+        if (has(v, true_terms[i]))
             return DEPTH_TRUE;
-    if (has(term, "256color"))
+    if (has(v, "256color"))
         return DEPTH_256;
-    if (has(term, "dumb") || has(term, "mono") || has(term, "vt100") ||
-        has(term, "vt220"))
+    if (has(v, "dumb") || has(v, "mono") || has(v, "vt100") ||
+        has(v, "vt220"))
         return DEPTH_MONO;
     return DEPTH_16;
 }
