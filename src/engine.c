@@ -109,6 +109,13 @@ int ludo_home_count(const LudoGame *g, int color)
     return n;
 }
 
+/* Has the colour brought home as many tokens as it needs? Its other tokens
+ * then stay where they are: they never move again, but can be captured. */
+static int is_done(const LudoGame *g, int color)
+{
+    return ludo_home_count(g, color) >= g->rules.tokens_to_win;
+}
+
 /* Squares covered by the leading tokens, counting only as many tokens as are
  * needed to finish. Yard = 0, home = 57. */
 static int covered(const LudoGame *g, int color)
@@ -131,4 +138,278 @@ int ludo_progress(const LudoGame *g, int color)
 {
     int full = g->rules.tokens_to_win * (LUDO_HOME - LUDO_YARD);
     return covered(g, color) * 100 / full;
+}
+
+/* ---- where tokens may go ---------------------------------------------- */
+
+/* Is the square closed to `color` by two tokens of one opposing colour?
+ * Tokens of a colour that is done do not count: they would never move away,
+ * and a wall that cannot be lifted could stop the game for good. */
+static int is_blocked(const LudoGame *g, int color, int track)
+{
+    int c, t;
+    if (!g->rules.blocks)
+        return 0;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        int n = 0;
+        if (ludo_same_side(g, c, color))
+            continue;
+        for (t = 0; t < LUDO_TOKENS; t++)
+            n += ludo_track_index(c, g->pos[c][t]) == track;
+        if (n >= 2 && !is_done(g, c))
+            return 1;
+    }
+    return 0;
+}
+
+int ludo_target(const LudoGame *g, int color, int token, int die)
+{
+    int pos, step;
+    if (color < 0 || color >= LUDO_SEATS || token < 0 ||
+        token >= LUDO_TOKENS || die < 1 || die > 6)
+        return ILLEGAL;
+    if (!g->seated[color] || is_done(g, color))
+        return ILLEGAL;
+
+    pos = g->pos[color][token];
+    /* Coming out is always allowed, even next to an opposing block: a colour
+     * must not be locked into its yard. */
+    if (pos == LUDO_YARD)
+        return die == 6 || (die == 1 && g->rules.release_on_one) ? 0 : ILLEGAL;
+
+    for (step = 0; step < die; step++) {
+        int track;
+        if (pos == LUDO_HOME)
+            return ILLEGAL; /* overshoots: home needs the exact count */
+        pos = ludo_next_pos(g, color, pos);
+        track = ludo_track_index(color, pos);
+        if (track >= 0 && is_blocked(g, color, track))
+            return ILLEGAL;
+    }
+    return pos;
+}
+
+int ludo_mover(const LudoGame *g)
+{
+    if (g->rules.teams && is_done(g, g->turn))
+        return ludo_partner(g->turn);
+    return g->turn;
+}
+
+unsigned ludo_legal(const LudoGame *g)
+{
+    unsigned mask = 0;
+    int t, color;
+    if (g->phase != LUDO_PH_MOVE)
+        return 0;
+    color = ludo_mover(g);
+    for (t = 0; t < LUDO_TOKENS; t++)
+        if (ludo_target(g, color, t, g->die) != ILLEGAL)
+            mask |= 1u << t;
+    return mask;
+}
+
+/* ---- playing ---------------------------------------------------------- */
+
+int ludo_init(LudoGame *g, const LudoRules *rules, unsigned seat_mask,
+              int first)
+{
+    int c, t, seats = 0;
+    for (c = 0; c < LUDO_SEATS; c++)
+        seats += seat_mask >> c & 1u;
+    if (seat_mask >> LUDO_SEATS || seats < 2)
+        return -1;
+
+    /* Clearing padding too lets callers compare whole states bytewise. */
+    memset(g, 0, sizeof *g);
+    g->rules = *rules;
+    ludo_rules_clamp(&g->rules);
+    if (seats < LUDO_SEATS)
+        g->rules.teams = 0;
+
+    for (c = 0; c < LUDO_SEATS; c++) {
+        g->seated[c] = seat_mask >> c & 1u;
+        for (t = 0; t < LUDO_TOKENS; t++)
+            g->pos[c][t] = g->seated[c] && t < g->rules.start_out ? 0
+                                                                  : LUDO_YARD;
+    }
+    first %= LUDO_SEATS;
+    if (first < 0)
+        first += LUDO_SEATS;
+    while (!g->seated[first])
+        first = (first + 1) % LUDO_SEATS;
+    g->turn = (uint8_t)first;
+    g->phase = LUDO_PH_ROLL;
+    g->turn_no = 1;
+    return 0;
+}
+
+/* In a team game a seat that is done keeps rolling for its partner. */
+static int takes_turns(const LudoGame *g, int seat)
+{
+    return g->seated[seat] && (g->rules.teams || !g->rank[seat]);
+}
+
+static void await_roll(LudoGame *g)
+{
+    g->phase = LUDO_PH_ROLL;
+    g->die = 0;
+}
+
+static void pass_turn(LudoGame *g)
+{
+    do
+        g->turn = (uint8_t)((g->turn + 1) % LUDO_SEATS);
+    while (!takes_turns(g, g->turn));
+    g->turn_no++;
+    g->sixes = 0;
+    await_roll(g);
+}
+
+int ludo_roll(LudoGame *g, int die, LudoEvent *ev)
+{
+    LudoSeatStats *st;
+    if (g->phase != LUDO_PH_ROLL || die < 1 || die > 6)
+        return -1;
+
+    memset(ev, 0, sizeof *ev);
+    ev->flags = LUDO_EV_ROLL;
+    ev->seat = g->turn;
+    ev->color = (uint8_t)ludo_mover(g);
+    ev->die = (uint8_t)die;
+
+    st = &g->stats[g->turn];
+    st->rolls++;
+    if (die == 6) {
+        st->sixes++;
+        if (g->sixes < UINT8_MAX)
+            g->sixes++;
+    } else {
+        g->sixes = 0;
+    }
+
+    if (g->rules.three_sixes && g->sixes == 3) {
+        ev->flags |= LUDO_EV_VOID | LUDO_EV_NEXT;
+        pass_turn(g);
+        return 0;
+    }
+    g->die = (uint8_t)die;
+    g->phase = LUDO_PH_MOVE;
+    if (!ludo_legal(g)) {
+        ev->flags |= LUDO_EV_NO_MOVE | LUDO_EV_NEXT;
+        pass_turn(g);
+    }
+    return 0;
+}
+
+/* Send every opposing token on an unsafe square back to its yard. */
+static void capture_on(LudoGame *g, int track, LudoEvent *ev)
+{
+    int c, t;
+    if (track < 0 || ludo_is_safe(g, track))
+        return;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        if (ludo_same_side(g, c, ev->color))
+            continue;
+        for (t = 0; t < LUDO_TOKENS; t++) {
+            if (ludo_track_index(c, g->pos[c][t]) != track)
+                continue;
+            ev->cap_color[ev->cap_count] = (uint8_t)c;
+            ev->cap_token[ev->cap_count] = (uint8_t)t;
+            ev->cap_from[ev->cap_count] = g->pos[c][t];
+            ev->cap_count++;
+            g->pos[c][t] = LUDO_YARD;
+            g->stats[c].losses++;
+        }
+    }
+    if (ev->cap_count) {
+        ev->flags |= LUDO_EV_CAPTURE;
+        g->has_captured[ev->color] = 1;
+        g->stats[ev->color].captures += ev->cap_count;
+    }
+}
+
+/* Free-for-all: ranks go out in finishing order, and once a single seat is
+ * left it takes the last one. */
+static uint32_t rank_seat(LudoGame *g, int color)
+{
+    int c, left = 0, last = 0;
+    g->rank[color] = ++g->ranked;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        if (g->seated[c] && !g->rank[c]) {
+            last = c;
+            left++;
+        }
+    }
+    if (left > 1)
+        return LUDO_EV_FINISHED;
+    g->rank[last] = ++g->ranked;
+    return LUDO_EV_FINISHED | LUDO_EV_OVER;
+}
+
+/* Teams: nobody is ranked until one side is done, because a seat that finishes
+ * first may still be on the losing side. */
+static uint32_t rank_teams(LudoGame *g, int color)
+{
+    int partner = ludo_partner(color);
+    int a = (color + 1) % LUDO_SEATS, b = ludo_partner(a);
+    int ahead;
+    if (!is_done(g, partner))
+        return 0;
+    ahead = covered(g, a) != covered(g, b) ? covered(g, a) > covered(g, b)
+                                           : a < b;
+    g->rank[partner] = 1;
+    g->rank[color] = 2;
+    g->rank[ahead ? a : b] = 3;
+    g->rank[ahead ? b : a] = 4;
+    g->ranked = LUDO_SEATS;
+    return LUDO_EV_FINISHED | LUDO_EV_OVER;
+}
+
+int ludo_move(LudoGame *g, int token, LudoEvent *ev)
+{
+    const LudoRules *r = &g->rules;
+    int color, from, to, bonus;
+    if (token < 0 || token >= LUDO_TOKENS || !(ludo_legal(g) >> token & 1u))
+        return -1;
+
+    color = ludo_mover(g);
+    from = g->pos[color][token];
+    to = ludo_target(g, color, token, g->die);
+
+    memset(ev, 0, sizeof *ev);
+    ev->flags = LUDO_EV_MOVE;
+    ev->seat = g->turn;
+    ev->color = (uint8_t)color;
+    ev->token = (uint8_t)token;
+    ev->from = (int8_t)from;
+    ev->to = (int8_t)to;
+    ev->die = g->die;
+
+    g->pos[color][token] = (int8_t)to;
+    g->stats[color].steps += from == LUDO_YARD ? 1u : g->die;
+    if (from == LUDO_YARD)
+        ev->flags |= LUDO_EV_RELEASE;
+    capture_on(g, ludo_track_index(color, to), ev);
+    if (to == LUDO_HOME) {
+        ev->flags |= LUDO_EV_HOME;
+        if (is_done(g, color))
+            ev->flags |= r->teams ? rank_teams(g, color) : rank_seat(g, color);
+    }
+
+    bonus = g->die == 6 ||
+            (r->bonus_capture && (ev->flags & LUDO_EV_CAPTURE)) ||
+            (r->bonus_home && (ev->flags & LUDO_EV_HOME));
+    if (ev->flags & LUDO_EV_OVER) {
+        g->phase = LUDO_PH_OVER;
+        g->die = 0;
+        g->sixes = 0;
+    } else if (bonus && takes_turns(g, g->turn)) {
+        ev->flags |= LUDO_EV_AGAIN;
+        await_roll(g);
+    } else {
+        ev->flags |= LUDO_EV_NEXT;
+        pass_turn(g);
+    }
+    return 0;
 }
