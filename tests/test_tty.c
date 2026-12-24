@@ -565,12 +565,13 @@ static int line_editing(const Tty *t)
            (io.c_lflag & ECHO) && (io.c_oflag & OPOST);
 }
 
-/* A shell with job control, as in real life: Ctrl-Z, a look at the shell,
- * then fg. */
+/* A shell with job control, as in real life: Ctrl-Z, bg (which must stop us
+ * again instead of letting us draw over the shell), then fg. */
 static void suspending_and_resuming(void)
 {
-    const char *argv[] = {"sh", "-c", "set -m; \"$0\" child; echo stopped; "
-                                      "read x; fg; echo finished",
+    const char *argv[] = {"sh", "-c", "set -m; \"$0\" child; bg; sleep 0.3; "
+                                      "echo stopped; read x; fg; "
+                                      "echo finished",
                           self, NULL};
     Tty *t;
     argv[3] = self;

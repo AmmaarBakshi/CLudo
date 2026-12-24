@@ -989,7 +989,6 @@ static struct winsize tty_winsize(int w, int h)
 static void tty_child(int slave, const char *const argv[],
                       const char *const env[])
 {
-    extern char **environ;
     int sig;
 
     setsid();
