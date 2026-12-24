@@ -22,8 +22,7 @@
 typedef struct {
     LanRoom room;
     uint32_t id;
-    uint32_t ip;
-    uint64_t confirmed_ms; /* when `ip` itself was last heard */
+    uint32_t ip; /* the one address of the host that we listen to */
 } Found;
 
 struct LanScan {
@@ -127,17 +126,15 @@ static void note_answer(LanScan *s, const Answer *a, NetAddr from)
 
     if (!f)
         return;
-    /* One host is often heard through several addresses. Settle on one, so
-     * that the list does not flicker, but prefer one other devices can use
-     * and let go of one that no longer answers. */
-    if (from.ip != f->ip &&
-        ((is_loopback(f->ip) && !is_loopback(from.ip)) ||
-         now - f->confirmed_ms > FORGET_MS))
+    /* A host is often heard through several addresses. Settle on the first,
+     * so that the list does not flicker, but prefer any that also works for
+     * other devices. If it falls silent, the host is soon found afresh. */
+    if (from.ip != f->ip) {
+        if (!is_loopback(f->ip))
+            return;
         f->ip = from.ip;
-    if (from.ip == f->ip) {
-        f->confirmed_ms = now;
-        net_format(from, f->room.address, sizeof f->room.address);
     }
+    net_format(from, f->room.address, sizeof f->room.address);
     text_copy(f->room.room, sizeof f->room.room, a->room);
     text_copy(f->room.host, sizeof f->room.host, a->host);
     f->room.players = a->players;
