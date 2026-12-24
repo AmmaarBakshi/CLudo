@@ -11,6 +11,19 @@
 
 #define WAIT 8000
 
+/* Forget settings and saves from an earlier run of these tests. */
+static void clear_home(const char *home)
+{
+    static const char *const files[] = {"config.ini", "stats.ini", "save0.sav",
+                                        "save1.sav", "save2.sav"};
+    char path[80];
+    size_t i;
+    for (i = 0; i < sizeof files / sizeof files[0]; i++) {
+        snprintf(path, sizeof path, "build/e2e/%s/%s", home, files[i]);
+        remove(path);
+    }
+}
+
 /* Every program gets its own data folder below build/, never the real one. */
 static Tty *start(const char *home, const char *const extra[], int w, int h)
 {
@@ -18,6 +31,7 @@ static Tty *start(const char *home, const char *const extra[], int w, int h)
     char dir[64];
     const char *env[2] = {dir, NULL};
     int i;
+    clear_home(home);
     snprintf(dir, sizeof dir, "CLUDO_HOME=build/e2e/%s", home);
     for (i = 0; extra && extra[i] && i < 8; i++)
         argv[3 + i] = extra[i];
