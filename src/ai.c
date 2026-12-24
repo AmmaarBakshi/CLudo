@@ -336,6 +336,70 @@ static int choose_best(const LudoGame *g, const Weights *w)
     return best;
 }
 
+/* ---- hints ------------------------------------------------------------- */
+
+/* Name of an unsheltered opponent this token could hit with its next roll, or
+ * NULL. */
+static const char *prey_of(const LudoGame *g, int color, int token)
+{
+    int die, c, t;
+    for (die = 1; die <= 6; die++) {
+        int to = ludo_target(g, color, token, die);
+        uint64_t bit = track_bit(color, to);
+        if (is_sheltered(g, color, to))
+            continue;
+        for (c = 0; c < LUDO_SEATS; c++)
+            for (t = 0; t < LUDO_TOKENS; t++)
+                if (!ludo_same_side(g, c, color) &&
+                    track_bit(c, g->pos[c][t]) == bit)
+                    return ludo_color_name[c];
+    }
+    return NULL;
+}
+
+/* The most telling thing about a move, phrased to follow "Token 2 ...". */
+static void explain(const LudoGame *g, const LudoGame *after,
+                    const LudoEvent *ev, char *why, size_t cap)
+{
+    unsigned mask = ludo_legal(g);
+    int track = ludo_track_index(ev->color, ev->to);
+    const char *prey = prey_of(after, ev->color, ev->token);
+    double risk, new_risk;
+    Reach r;
+
+    find_reach(g, &r);
+    risk = hit_chance(g, &r, ev->color, ev->from);
+    find_reach(after, &r);
+    new_risk = hit_chance(after, &r, ev->color, ev->to);
+
+    if (ev->cap_count == 1)
+        snprintf(why, cap, "captures %s", ludo_color_name[ev->cap_color[0]]);
+    else if (ev->cap_count > 1)
+        snprintf(why, cap, "captures %d tokens", ev->cap_count);
+    else if (ev->flags & LUDO_EV_HOME)
+        snprintf(why, cap, "gets home");
+    else if (ev->flags & LUDO_EV_RELEASE)
+        snprintf(why, cap, "leaves the yard");
+    else if (risk > 0.1 && new_risk < risk / 2)
+        snprintf(why, cap, "escapes danger");
+    else if (ev->from < LUDO_COLUMN && ev->to >= LUDO_COLUMN)
+        snprintf(why, cap, "enters the home column");
+    else if (track >= 0 && ludo_is_safe(g, track))
+        snprintf(why, cap, ludo_is_star(track) ? "reaches a star"
+                                               : "reaches a safe square");
+    else if (squares_blocked_by(after, ev->color) &
+             track_bit(ev->color, ev->to))
+        snprintf(why, cap, "forms a block");
+    else if (!(mask & (mask - 1)))
+        snprintf(why, cap, "is the only one that can move");
+    else if (prey)
+        snprintf(why, cap, "closes in on %s", prey);
+    else if (new_risk > 0.0)
+        snprintf(why, cap, "gains ground");
+    else
+        snprintf(why, cap, "stays out of reach");
+}
+
 /* ---- interface --------------------------------------------------------- */
 
 int ai_choose(const LudoGame *g, AiLevel level, Rng *rng)
@@ -353,4 +417,17 @@ int ai_choose(const LudoGame *g, AiLevel level, Rng *rng)
     default:
         return choose_best(g, &tuned);
     }
+}
+
+int ai_hint(const LudoGame *g, char *why, int cap)
+{
+    LudoGame after;
+    LudoEvent ev;
+    int token = ludo_legal(g) ? choose_best(g, &tuned) : -1;
+    if (cap <= 0)
+        return token;
+    why[0] = '\0';
+    if (token >= 0 && try_move(g, token, &after, &ev))
+        explain(g, &after, &ev, why, (size_t)cap);
+    return token;
 }
