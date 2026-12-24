@@ -19,6 +19,20 @@ static int try_move(const LudoGame *g, int token, LudoGame *after,
     return ludo_move(after, token, ev) == 0;
 }
 
+/* Legal tokens, but only one of those standing on the same square: moving any
+ * of them leads to the same position. */
+static unsigned distinct_moves(const LudoGame *g)
+{
+    const int8_t *pos = g->pos[ludo_mover(g)];
+    unsigned mask = ludo_legal(g);
+    int t, o;
+    for (t = 1; t < LUDO_TOKENS; t++)
+        for (o = 0; o < t; o++)
+            if (pos[o] == pos[t])
+                mask &= ~(1u << t);
+    return mask;
+}
+
 static int is_sheltered(const LudoGame *g, int color, int pos)
 {
     int track = ludo_track_index(color, pos);
@@ -182,7 +196,7 @@ static double hit_chance(const LudoGame *g, const Reach *r, int color, int pos)
         return 0.0;
     for (c = 0; c < LUDO_SEATS; c++) {
         int one = 0, two = 0;
-        if (ludo_same_side(g, c, color))
+        if (!g->seated[c] || ludo_same_side(g, c, color))
             continue;
         for (die = 1; die <= 6; die++) {
             one += (r->first[c][die] & bit) != 0;
@@ -276,20 +290,27 @@ static double balance(const LudoGame *g, const Weights *w,
 
 /* ---- hard: one roll of look-ahead -------------------------------------- */
 
-/* The position after the next seat has rolled `die` and made the move it
- * likes best, valued for `color`. */
-static double value_after_roll(const LudoGame *g, const Weights *w, int die,
-                               int color)
+static double judge_for(const LudoGame *g, const Weights *w, int color)
 {
-    LudoGame rolled = *g, after;
-    LudoEvent ev;
+    double score[LUDO_SEATS];
+    judge(g, w, score);
+    return balance(g, w, score, color);
+}
+
+/* The seat on turn has rolled and picks the move it likes best itself. What is
+ * that worth to `color`? */
+static double value_after_reply(const LudoGame *g, const Weights *w, int color)
+{
+    unsigned mask = distinct_moves(g);
     double score[LUDO_SEATS], best = 0.0, value = 0.0;
     int t, mover = ludo_mover(g), found = 0;
-    ludo_roll(&rolled, die, &ev);
     for (t = 0; t < LUDO_TOKENS; t++) {
+        LudoGame after = *g;
+        LudoEvent ev;
         double liked;
-        if (!try_move(&rolled, t, &after, &ev))
+        if (!(mask >> t & 1u))
             continue;
+        ludo_move(&after, t, &ev);
         judge(&after, w, score);
         liked = balance(g, w, score, mover);
         if (!found || liked > best) {
@@ -298,35 +319,46 @@ static double value_after_roll(const LudoGame *g, const Weights *w, int die,
             found = 1;
         }
     }
-    if (!found) {
-        judge(&rolled, w, score);
-        value = balance(g, w, score, color);
-    }
     return value;
 }
 
+/* Average over the next roll, whoever makes it. */
 static double value_of_position(const LudoGame *g, const Weights *w, int color)
 {
-    double score[LUDO_SEATS], sum = 0.0;
-    int die;
-    if (g->phase == LUDO_PH_OVER) {
-        judge(g, w, score);
-        return balance(g, w, score, color);
+    double sum = 0.0, idle = 0.0;
+    int die, judged_idle = 0;
+    if (g->phase == LUDO_PH_OVER)
+        return judge_for(g, w, color);
+    for (die = 1; die <= 6; die++) {
+        LudoGame rolled = *g;
+        LudoEvent ev;
+        ludo_roll(&rolled, die, &ev);
+        if (rolled.phase == LUDO_PH_MOVE) {
+            sum += value_after_reply(&rolled, w, color);
+            continue;
+        }
+        /* Every roll without a move leaves the same position behind. */
+        if (!judged_idle) {
+            idle = judge_for(&rolled, w, color);
+            judged_idle = 1;
+        }
+        sum += idle;
     }
-    for (die = 1; die <= 6; die++)
-        sum += value_after_roll(g, w, die, color);
     return sum / 6.0;
 }
 
 static int choose_best(const LudoGame *g, const Weights *w)
 {
-    LudoGame after;
-    LudoEvent ev;
-    double value, best_value = 0.0;
+    unsigned mask = distinct_moves(g);
+    double best_value = 0.0;
     int t, best = -1, color = ludo_mover(g);
     for (t = 0; t < LUDO_TOKENS; t++) {
-        if (!try_move(g, t, &after, &ev))
+        LudoGame after = *g;
+        LudoEvent ev;
+        double value;
+        if (!(mask >> t & 1u))
             continue;
+        ludo_move(&after, t, &ev);
         value = value_of_position(&after, w, color);
         if (best < 0 || value > best_value) {
             best = t;
