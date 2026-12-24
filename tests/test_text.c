@@ -70,6 +70,11 @@ static void encode_round_trips(void)
 
 static void widths(void)
 {
+    CHECK_INT(text_width("\xE0\xB8\x81\xE0\xB8\xB1"), 1); /* Thai + mark   */
+    CHECK_INT(text_width("\xE0\xA6\x95\xE0\xA7\x81"), 1); /* Bengali + mark */
+    CHECK_INT(cp_width(0x061C), 0);               /* Arabic letter mark */
+    CHECK_INT(cp_width(0x2580), 1);               /* half block         */
+    CHECK_INT(cp_width(0x1F3B2), 2);              /* die                */
     CHECK_INT(text_width("abc"), 3);
     CHECK_INT(text_width("\xE2\x98\x85"), 1);     /* black star */
     CHECK_INT(text_width("\xE4\xBD\xA0"), 2);     /* CJK        */
