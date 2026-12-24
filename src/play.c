@@ -103,8 +103,7 @@ static void log_roll(Play *p, const LudoEvent *ev)
     if (ev->flags & LUDO_EV_VOID)
         extra = ": third 6 in a row, turn over";
     else if (ev->flags & LUDO_EV_NO_MOVE)
-        extra = ev->flags & LUDO_EV_AGAIN ? ", no move, rolls again"
-                                          : ", no move";
+        extra = ", no move";
     snprintf(line, sizeof line, "%s rolled %d%s", name_of(p, ev->seat),
              ev->die, extra);
     log_add(p, ev->seat, 0, line);
@@ -121,8 +120,9 @@ static void log_move(Play *p, const LudoEvent *ev, const LudoGame *after)
         log_add(p, ev->seat, 0, line);
     }
     if (ev->flags & LUDO_EV_HOME) {
-        snprintf(line, sizeof line, "%s brought a token home (%d of 4)", who,
-                 ludo_home_count(after, ev->color));
+        snprintf(line, sizeof line, "%s brought a token home (%d of %d)", who,
+                 ludo_home_count(after, ev->color),
+                 after->rules.tokens_to_win);
         log_add(p, ev->seat, 0, line);
     }
     if (ev->flags & LUDO_EV_FINISHED) {
@@ -470,8 +470,9 @@ static void draw_player(const Play *p, Rect in, int y, int seat)
         ui_right(right - 1, y, t->dim, bg, 0, seat_tag(p, seat));
     ui_bar(in.x + 3, y + 1, in.w - 15, ludo_progress(g, seat), t->seat[seat],
            col_mix(bg, t->edge, 35));
-    for (i = 0; i < LUDO_TOKENS; i++)
-        scr_text(right - 9 + i * 2, y + 1,
+    /* One dot for every token that has to get home. */
+    for (i = 0; i < g->rules.tokens_to_win; i++)
+        scr_text(right - 1 - (g->rules.tokens_to_win - i) * 2, y + 1,
                  i < home ? t->seat_light[seat] : t->edge, bg, 0,
                  i < home ? "●" : "○");
 }
