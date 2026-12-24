@@ -107,10 +107,15 @@ static int choose_medium(const LudoGame *g, Rng *rng)
 
 /* ---- hard: who can hit what ------------------------------------------- */
 
-/* Squares each colour can land on, one bit per square of the shared track. */
+/* The furthest two rolls can take a token, the first of them a six. */
+#define TWO_ROLLS 12
+
+/* Squares each colour can land on, one bit per square of the shared track,
+ * and the opposing blocks in its way. */
 typedef struct {
     uint64_t first[LUDO_SEATS][7];  /* with this roll                      */
     uint64_t second[LUDO_SEATS][7]; /* with this roll after an opening six */
+    int block_at[LUDO_SEATS][LUDO_TOKENS]; /* steps to it, 0 = none near   */
 } Reach;
 
 static uint64_t track_bit(int color, int pos)
@@ -119,15 +124,24 @@ static uint64_t track_bit(int color, int pos)
     return track < 0 ? 0 : UINT64_C(1) << track;
 }
 
+static int is_done(const LudoGame *g, int color)
+{
+    return ludo_home_count(g, color) >= g->rules.tokens_to_win;
+}
+
+/* The engine lets no colour form a block that is done or still lapping. */
+static int may_block(const LudoGame *g, int color)
+{
+    return g->rules.blocks && !is_done(g, color) &&
+           !(g->rules.capture_to_enter && !g->has_captured[color]);
+}
+
 /* Squares held by two tokens of one colour: closed to its opponents. */
 static uint64_t squares_blocked_by(const LudoGame *g, int color)
 {
     uint64_t seen = 0, twice = 0;
     int t;
-    /* The engine lets neither of these colours form a block. */
-    if (!g->rules.blocks ||
-        ludo_home_count(g, color) >= g->rules.tokens_to_win ||
-        (g->rules.capture_to_enter && !g->has_captured[color]))
+    if (!may_block(g, color))
         return 0;
     for (t = 0; t < LUDO_TOKENS; t++) {
         uint64_t bit = track_bit(color, g->pos[color][t]);
@@ -139,10 +153,10 @@ static uint64_t squares_blocked_by(const LudoGame *g, int color)
 
 /* Walk one token as far as two rolls can take it. Doing it step by step once
  * is much cheaper than asking ludo_target() about every roll. */
-static void add_reach(const LudoGame *g, int color, int pos, uint64_t closed,
-                      Reach *r)
+static void add_reach(const LudoGame *g, int color, int token,
+                      uint64_t closed, Reach *r)
 {
-    int step = 1;
+    int pos = g->pos[color][token], step = 1;
     if (pos == LUDO_YARD) {
         pos = 0;
         r->first[color][6] |= track_bit(color, 0);
@@ -150,12 +164,14 @@ static void add_reach(const LudoGame *g, int color, int pos, uint64_t closed,
             r->first[color][1] |= track_bit(color, 0);
         step = 7; /* the six is spent on leaving the yard */
     }
-    for (; step <= 12 && pos != LUDO_HOME; step++) {
+    for (; step <= TWO_ROLLS && pos != LUDO_HOME; step++) {
         uint64_t bit;
         pos = ludo_next_pos(g, color, pos);
         bit = track_bit(color, pos);
-        if (bit & closed)
+        if (bit & closed) {
+            r->block_at[color][token] = step;
             return;
+        }
         if (step <= 6)
             r->first[color][step] |= bit;
         else
@@ -172,14 +188,13 @@ static void find_reach(const LudoGame *g, Reach *r)
         block[c] = squares_blocked_by(g, c);
     for (c = 0; c < LUDO_SEATS; c++) {
         uint64_t closed = 0;
-        if (!g->seated[c] ||
-            ludo_home_count(g, c) >= g->rules.tokens_to_win)
+        if (!g->seated[c] || is_done(g, c))
             continue;
         for (o = 0; o < LUDO_SEATS; o++)
             if (!ludo_same_side(g, o, c))
                 closed |= block[o];
         for (t = 0; t < LUDO_TOKENS; t++)
-            add_reach(g, c, g->pos[c][t], closed, r);
+            add_reach(g, c, t, closed, r);
         /* After a six with one token, another may use the second roll. */
         for (die = 1; die <= 6; die++)
             r->second[c][die] |= r->first[c][die];
@@ -211,30 +226,71 @@ static double hit_chance(const LudoGame *g, const Reach *r, int color, int pos)
 
 /* ---- hard: judging a position ------------------------------------------ */
 
-/* All in units of one square of progress. Tuned by self-play. */
+/* In units of one square of progress. Tuned by self-play, which found no use
+ * for extra credit in the home column or at home: progress says it already. */
 typedef struct {
     double out;          /* having left the yard                            */
-    double column;       /* being in the home column, out of all danger     */
-    double home;         /* being home                                      */
     double spare;        /* factor for tokens not needed to win             */
     double danger_now;   /* weight of a threat that comes first             */
     double danger_later; /* ...of one its victim can still answer           */
+    double blocked;      /* standing right behind a lasting block, and...   */
+    double gate;         /* ...having to pass where one is likely to form;
+                            both are shared out among the rivals            */
     double licence;      /* having made the capture that opens the column   */
-    double won;          /* being done                                      */
+    double won;          /* being done: outweighs everything on the board   */
     double rival;        /* weight of each opponent when there are several  */
 } Weights;
 
 static const Weights tuned = {
-    10.0, 4.0, 10.0, 0.3, 0.9, 0.5, 25.0, 60.0, 0.5
+    .out = 25.0,
+    .spare = 0.45,
+    .danger_now = 0.9,
+    .danger_later = 0.5,
+    .blocked = 80.0,
+    .gate = 20.0,
+    .licence = 25.0,
+    .won = 400.0,
+    .rival = 0.5
 };
 
-static double token_worth(const Weights *w, int pos)
+/* When everybody can win without two of their tokens, blocks made of the spare
+ * ones stay shut for most of the game. Otherwise they soon dissolve and are
+ * not worth worrying about. */
+static int blocks_last(const LudoGame *g)
 {
-    if (pos == LUDO_YARD)
-        return 0.0;
-    return pos + w->out + (pos == LUDO_HOME     ? w->home
-                           : pos >= LUDO_COLUMN ? w->column
-                                                : 0.0);
+    return g->rules.blocks && g->rules.tokens_to_win <= LUDO_TOKENS - 2;
+}
+
+/* Start squares still ahead of a token whose owners have two tokens on them,
+ * or in the yard and thus soon on them. */
+static int gates_ahead(const LudoGame *g, int color, int pos)
+{
+    int c, t, gates = 0;
+    for (c = 0; c < LUDO_SEATS; c++) {
+        int waiting = 0;
+        int gate = (ludo_track_index(c, 0) - ludo_track_index(color, 0) +
+                    LUDO_TRACK) % LUDO_TRACK;
+        if (!g->seated[c] || ludo_same_side(g, c, color) || pos >= gate ||
+            !may_block(g, c))
+            continue;
+        for (t = 0; t < LUDO_TOKENS; t++)
+            waiting += g->pos[c][t] <= 0;
+        gates += waiting >= 2;
+    }
+    return gates;
+}
+
+/* What opposing blocks cost a token in time. */
+static double block_cost(const LudoGame *g, const Weights *w, const Reach *r,
+                         int color, int token)
+{
+    int block = r->block_at[color][token], c, rivals = 0;
+    double cost = w->gate * gates_ahead(g, color, g->pos[color][token]);
+    if (block)
+        cost += w->blocked * (TWO_ROLLS + 1 - block) / TWO_ROLLS;
+    for (c = 0; c < LUDO_SEATS; c++)
+        rivals += g->seated[c] && !ludo_same_side(g, c, color);
+    return cost / rivals;
 }
 
 static double judge_color(const LudoGame *g, const Weights *w, const Reach *r,
@@ -245,8 +301,10 @@ static double judge_color(const LudoGame *g, const Weights *w, const Reach *r,
     int t, o;
     for (t = 0; t < LUDO_TOKENS; t++) {
         int pos = g->pos[color][t], ahead = 0;
-        double worth = token_worth(w, pos);
+        double worth = pos == LUDO_YARD ? 0.0 : pos + w->out;
         worth *= 1.0 - danger * hit_chance(g, r, color, pos);
+        if (blocks_last(g))
+            worth -= block_cost(g, w, r, color, t);
         for (o = 0; o < LUDO_TOKENS; o++)
             ahead += g->pos[color][o] > pos ||
                      (g->pos[color][o] == pos && o < t);
@@ -254,7 +312,7 @@ static double judge_color(const LudoGame *g, const Weights *w, const Reach *r,
     }
     if (g->rules.capture_to_enter && g->has_captured[color])
         sum += w->licence;
-    if (ludo_home_count(g, color) >= g->rules.tokens_to_win)
+    if (is_done(g, color))
         sum += w->won;
     return sum;
 }
