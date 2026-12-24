@@ -135,6 +135,8 @@ static void field_i8(Doc *d, const char *key, int8_t *v, int min, int max)
 static void field_u32(Doc *d, const char *key, uint32_t *v)
 {
     int64_t n = *v;
+    if (d->writing && n > COUNT_MAX)
+        n = COUNT_MAX; /* a full counter stops, but saving must go on */
     number(d, key, &n, 0, COUNT_MAX);
     *v = (uint32_t)n;
 }
@@ -167,7 +169,22 @@ static int data_path(char *out, size_t cap, const char *name)
     return n > 0 && (size_t)n < cap ? 0 : -1;
 }
 
-/* Returns -1 when the file is missing, too large or not text. */
+/* Another program, such as a virus scanner or a second CLudo, may hold a file
+ * for a moment. */
+static FILE *open_patiently(const char *path)
+{
+    int tries;
+    for (tries = 0; tries < 10; tries++) {
+        FILE *f = plat_fopen(path, "rb");
+        if (f || errno == ENOENT)
+            return f;
+        plat_sleep_ms(20);
+    }
+    return NULL;
+}
+
+/* Returns -1 when the file is missing, too large or not text, and -2 when it
+ * exists but cannot be read: then it must not be overwritten either. */
 static int doc_read(Doc *d, const char *name)
 {
     char path[PATH_BYTES + 32];
@@ -177,15 +194,15 @@ static int doc_read(Doc *d, const char *name)
     memset(d, 0, sizeof *d);
     if (data_path(path, sizeof path, name) != 0)
         return -1;
-    f = fopen(path, "rb");
+    f = open_patiently(path);
     if (!f)
-        return -1;
+        return errno == ENOENT ? -1 : -2;
     d->len = fread(d->text, 1, sizeof d->text, f);
     failed = ferror(f);
     fclose(f);
     if (failed || d->len >= sizeof d->text || memchr(d->text, 0, d->len)) {
         memset(d, 0, sizeof *d);
-        return -1;
+        return failed ? -2 : -1;
     }
     return 0;
 }
@@ -204,13 +221,13 @@ static int doc_write(const Doc *d, const char *name)
         return -1;
     plat_entropy(&tag, sizeof tag);
     snprintf(temp, sizeof temp, "%s.%08lx.tmp", path, (unsigned long)tag);
-    f = fopen(temp, "wb");
+    f = plat_fopen(temp, "wb");
     if (!f)
         return -1;
     wrote = fwrite(d->text, 1, d->len, f);
     if (fclose(f) != 0 || wrote != d->len ||
         plat_replace_file(temp, path) != 0) {
-        remove(temp);
+        plat_remove(temp);
         return -1;
     }
     return 0;
@@ -270,15 +287,17 @@ void config_defaults(Config *c)
     ludo_rules_classic(&c->rules);
 }
 
-void config_load(Config *c)
+int config_load(Config *c)
 {
     Config defaults;
     Doc d;
+    int result;
 
     config_defaults(c);
     defaults = *c;
-    if (doc_read(&d, "config.ini") != 0)
-        return;
+    result = doc_read(&d, "config.ini");
+    if (result != 0)
+        return result == -2 ? -1 : 0;
     config_fields(&d, c);
     if (!c->name[0])
         text_copy(c->name, sizeof c->name, defaults.name);
@@ -287,6 +306,7 @@ void config_load(Config *c)
     if (!c->rules.tokens_to_win)
         c->rules.tokens_to_win = defaults.rules.tokens_to_win;
     ludo_rules_clamp(&c->rules);
+    return 0;
 }
 
 int config_save(const Config *c)
@@ -322,14 +342,15 @@ static void stats_fields(Doc *d, Stats *s)
     field_u32(d, "fastest_win", &s->fastest_win);
 }
 
-void stats_load(Stats *s)
+int stats_load(Stats *s)
 {
     Doc d;
-    int i;
+    int i, result;
 
     memset(s, 0, sizeof *s);
-    if (doc_read(&d, "stats.ini") != 0)
-        return;
+    result = doc_read(&d, "stats.ini");
+    if (result != 0)
+        return result == -2 ? -1 : 0;
     stats_fields(&d, s);
     /* Edited files must not lead to a win rate above 100 %. */
     for (i = 0; i < MODE_COUNT; i++)
@@ -337,6 +358,7 @@ void stats_load(Stats *s)
             s->won[i] = s->played[i];
     if (s->best_streak < s->streak)
         s->best_streak = s->streak;
+    return 0;
 }
 
 int stats_save(const Stats *s)
@@ -498,7 +520,7 @@ int save_delete(int slot)
     if (slot_name(slot, name, sizeof name) != 0 ||
         data_path(path, sizeof path, name) != 0)
         return -1;
-    if (remove(path) == 0 || errno == ENOENT)
+    if (plat_remove(path) == 0 || errno == ENOENT)
         return 0;
     return -1;
 }

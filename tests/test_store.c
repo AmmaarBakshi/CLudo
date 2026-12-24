@@ -5,8 +5,9 @@
 #include <stdlib.h>
 #ifdef _WIN32
 #include <direct.h>
-#define rmdir _rmdir
+#include <windows.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -19,21 +20,53 @@
 
 static char home[512];
 
-/* A private data directory, so the player's own files are never touched. */
+#ifdef _WIN32
+static const wchar_t *wide(const char *s)
+{
+    static wchar_t out[700];
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, out, 700);
+    return out;
+}
+#endif
+
+static int make_directory(const char *path)
+{
+#ifdef _WIN32
+    return _wmkdir(wide(path));
+#else
+    return mkdir(path, 0700);
+#endif
+}
+
+static int remove_directory(const char *path)
+{
+#ifdef _WIN32
+    return _wrmdir(wide(path));
+#else
+    return rmdir(path);
+#endif
+}
+
+/* A private data directory, so the player's own files are never touched. Its
+ * name has letters that no single Windows code page contains together. */
 static int make_home(void)
 {
-    const char *base = getenv("TMPDIR");
+    char base[400] = "/tmp";
     unsigned tag;
 #ifdef _WIN32
     char var[600];
-    base = getenv("TEMP");
+    const char *temp = getenv("TEMP");
+#else
+    const char *temp = getenv("TMPDIR");
 #endif
+    if (temp && *temp)
+        plat_argument(base, sizeof base, temp);
     plat_entropy(&tag, sizeof tag);
-    snprintf(home, sizeof home, "%s/cludo-store-%08x", base ? base : "/tmp",
-             tag);
+    snprintf(home, sizeof home, "%s/cludo-\xD0\x97\xD0\xBE\xD1\x8F-Jos\xC3\xA9"
+             "-\xE0\xB8\x81-%08x", base, tag);
 #ifdef _WIN32
     snprintf(var, sizeof var, "CLUDO_HOME=%s", home);
-    return _putenv(var);
+    return _wputenv(wide(var));
 #else
     return setenv("CLUDO_HOME", home, 1);
 #endif
@@ -50,13 +83,13 @@ static void remove_home(void)
 {
     char name[32];
     int i;
-    remove(path_of("config.ini"));
-    remove(path_of("stats.ini"));
+    plat_remove(path_of("config.ini"));
+    plat_remove(path_of("stats.ini"));
     for (i = 0; i <= SAVE_SLOTS; i++) {
         snprintf(name, sizeof name, "save%d.sav", i);
-        remove(path_of(name));
+        plat_remove(path_of(name));
     }
-    CHECK_INT(rmdir(home), 0); /* fails if a temporary file was left over */
+    CHECK_INT(remove_directory(home), 0); /* fails if a temporary file was left over */
 }
 
 static void put_file(const char *name, const char *text, size_t len)
@@ -64,7 +97,7 @@ static void put_file(const char *name, const char *text, size_t len)
     char dir[600];
     FILE *f;
     CHECK_INT(plat_data_dir(dir, sizeof dir), 0);
-    f = fopen(path_of(name), "wb");
+    f = plat_fopen(path_of(name), "wb");
     CHECK(f != NULL);
     if (!f)
         return;
@@ -74,7 +107,7 @@ static void put_file(const char *name, const char *text, size_t len)
 
 static size_t get_file(const char *name, char *buf, size_t cap)
 {
-    FILE *f = fopen(path_of(name), "rb");
+    FILE *f = plat_fopen(path_of(name), "rb");
     size_t n;
     if (!f)
         return 0;
@@ -233,6 +266,36 @@ static void impossible_stats_are_corrected(void)
     CHECK_INT(s.best_streak, 8);
     CHECK_INT(s.rolls, 0);
     CHECK_INT(s.sixes, 0);
+}
+
+static void full_counters_can_still_be_saved(void)
+{
+    Stats s, t;
+    memset(&s, 0, sizeof s);
+    s.rolls = 4000000000u;
+    s.captures = 5;
+    CHECK_INT(stats_save(&s), 0);
+    CHECK_INT(stats_load(&t), 0);
+    CHECK_INT(t.rolls, 999999999);
+    CHECK_INT(t.captures, 5);
+}
+
+/* A folder in the place of a file stands for any file we cannot read. */
+static void unreadable_files_are_reported(void)
+{
+    Stats s;
+    Config c;
+    plat_remove(path_of("stats.ini"));
+    plat_remove(path_of("config.ini"));
+    CHECK_INT(stats_load(&s), 0);
+    CHECK_INT(config_load(&c), 0);
+    CHECK_INT(make_directory(path_of("stats.ini")), 0);
+    CHECK_INT(make_directory(path_of("config.ini")), 0);
+    CHECK_INT(stats_load(&s), -1);
+    CHECK_INT(config_load(&c), -1);
+    CHECK_INT(c.turn_secs, 30);
+    CHECK_INT(remove_directory(path_of("stats.ini")), 0);
+    CHECK_INT(remove_directory(path_of("config.ini")), 0);
 }
 
 /* ---- saves ------------------------------------------------------------ */
@@ -400,6 +463,14 @@ static void damaged_saves_are_refused(void)
     CHECK_INT(save_read(1, &t), 0);
 }
 
+static void finished_games_are_not_saved(void)
+{
+    SaveGame s;
+    make_save(&s, 1000000, 5);
+    CHECK_INT(s.game.phase, LUDO_PH_OVER);
+    CHECK_INT(save_write(1, &s), -1);
+}
+
 int main(void)
 {
     if (make_home() != 0)
@@ -411,11 +482,14 @@ int main(void)
     RUN(hostile_names_cannot_add_lines);
     RUN(stats_round_trip);
     RUN(impossible_stats_are_corrected);
+    RUN(full_counters_can_still_be_saved);
+    RUN(unreadable_files_are_reported);
     RUN(saves_round_trip_at_any_moment);
     RUN(slots_are_checked);
     RUN(inconsistent_saves_are_refused);
     RUN(forged_saves_are_still_validated);
     RUN(damaged_saves_are_refused);
+    RUN(finished_games_are_not_saved);
     RUN(remove_home);
     return CHECK_REPORT("store");
 }

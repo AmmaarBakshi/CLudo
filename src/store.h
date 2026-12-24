@@ -39,10 +39,12 @@ typedef struct {
 } SaveGame;
 
 void config_defaults(Config *c);
-void config_load(Config *c); /* defaults for anything missing or invalid */
+int config_load(Config *c); /* defaults, and -1, if it cannot be read now */
 int config_save(const Config *c);
 
-void stats_load(Stats *s);
+/* Zeros when there are none yet. -1 = they exist but cannot be read now, so do
+ * not save over them. */
+int stats_load(Stats *s);
 int stats_save(const Stats *s);
 
 /* slot 0 is the autosave; 1..SAVE_SLOTS are chosen by the player.
