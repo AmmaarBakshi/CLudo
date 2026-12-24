@@ -634,15 +634,22 @@ static uint32_t label_of(const BoardView *v, const Piece *p, Mood mood)
     return ' ';
 }
 
-/* Tint the square under a token that wants attention. */
+/* Tint the square, or the nest, under a token that wants attention. */
 static void halo(int row, int col, Mood mood)
 {
-    Color under = cv.ground[row][col];
-    int strength = mood == MOVABLE ? 12 + cv.beat * 40 / 100 : 92;
+    Color under = cv.ground[row][col], ring = contrast_of(row, col);
+    int in_yard = (row < 6 || row > 8) && (col < 6 || col > 8);
+    /* Solid black is heavier than solid white. */
+    int full = ring == BLACK ? 78 : 92;
 
     if (mood != REST && !cv.mono)
-        under = col_mix(under, contrast_of(row, col), strength);
-    plate(col * cv.cw, row * cv.ch, cv.cw, cv.ch, under);
+        under = col_mix(under, ring,
+                        mood == MOVABLE ? 12 + cv.beat * 40 / 100 : full);
+    if (in_yard && cv.smooth && cv.ch > 1)
+        disc((col + 0.5) * cv.cw, (row * 2 + 1) * cv.ch, cv.cw * 0.8 - 0.8,
+             under, 100);
+    else
+        plate(col * cv.cw, row * cv.ch, cv.cw, cv.ch, under);
 }
 
 /* A round token centred on cx, cy, in pixels. */
@@ -783,25 +790,43 @@ static void draw_pile(const BoardView *v, const Theme *t, int row, int col,
     }
 }
 
+/* Braces around the landing square, unless a pile needs all of its cells. */
+static void plain_ghost(const Theme *t, int row, int col, const Pile *there)
+{
+    int x = col * cv.cw, y = row * cv.ch + cv.ch / 2, x1 = x + cv.cw - 1;
+    if (there->n > 1)
+        return;
+    set_glyph(x, y, '{', cv.mono ? t->text : col_on(cv.px[y * 2][x]),
+              ATTR_BOLD);
+    set_glyph(x1, y, '}', cv.mono ? t->text : col_on(cv.px[y * 2][x1]),
+              ATTR_BOLD);
+}
+
+/* Where the chosen token would land: a pulsing ring, or a lit square behind
+ * the tokens that are already there. */
 static void draw_ghost(const BoardView *v, const Theme *t)
 {
     int row, col, x, y;
     Color c, under;
+    Pile there;
 
     if (v->pick_color < 0 || v->pick_sel < 0 || v->ghost_pos < 0)
         return;
-    c = main_color(t, v->pick_color);
     board_square(v->pick_color, v->ghost_pos, v->pick_sel, &row, &col);
+    find_pile(v, row, col, &there);
+    if (cv.plain) {
+        plain_ghost(t, row, col, &there);
+        return;
+    }
     x = col * cv.cw;
     y = row * cv.ch;
     under = cv.ground[row][col];
-    if (cv.plain) {
-        set_glyph(x, y + cv.ch / 2, '{', t->text, ATTR_BOLD);
-        set_glyph(x + cv.cw - 1, y + cv.ch / 2, '}', t->text, ATTR_BOLD);
+    c = col_mix(under, main_color(t, v->pick_color), 65 + cv.beat * 35 / 100);
+    if (there.n) {
+        cv.ground[row][col] = c;
         return;
     }
     plate(x, y, cv.cw, cv.ch, under); /* hides an arrow or star */
-    c = col_mix(under, c, 65 + cv.beat * 35 / 100);
     if (cv.ch == 1) {
         set_glyph(x, y, '[', c, ATTR_BOLD);
         set_glyph(x + 1, y, 0x25CB, c, ATTR_BOLD);
@@ -861,7 +886,10 @@ void board_draw(const BoardView *v, const Theme *t)
         draw_yard(v, t, color);
     draw_track(v, t);
     draw_center(v, t);
-    draw_ghost(v, t);
+    if (!cv.plain)
+        draw_ghost(v, t);
     draw_tokens(v, t);
+    if (cv.plain) /* its braces replace those of a token */
+        draw_ghost(v, t);
     flush(v->x, v->y);
 }
