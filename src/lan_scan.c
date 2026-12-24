@@ -137,6 +137,7 @@ static void note_answer(LanScan *s, const Answer *a, NetAddr from)
     net_format(from, f->room.address, sizeof f->room.address);
     text_copy(f->room.room, sizeof f->room.room, a->room);
     text_copy(f->room.host, sizeof f->room.host, a->host);
+    f->room.id = a->id;
     f->room.players = a->players;
     f->room.seats = a->seats;
     f->room.playing = a->playing;

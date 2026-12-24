@@ -132,6 +132,7 @@ typedef struct {
     char room[LAN_ROOM_CAP];
     char host[NAME_CAP];
     char address[64]; /* "192.168.1.20:47650", ready for lan_client_open */
+    uint32_t id; /* stays the same while the room is open */
     uint8_t players, seats, playing, compatible;
     uint64_t seen_ms;
 } LanRoom;

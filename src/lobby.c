@@ -572,24 +572,43 @@ static void browse_rows(Form *f, const LanRoom *rooms, int n)
     form_add(f, ROW_ACTION, BROWSE_TYPE, "Type an address...", NULL);
 }
 
+/* Rooms come and go while the list is open. The mark stays on its room; when
+ * that one closes, it moves to a row that joins nobody. */
+static void keep_mark(Form *f, uint32_t marked, const LanRoom *rooms, int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (rooms[i].id == marked) {
+            f->sel = i;
+            return;
+        }
+    f->sel = f->count - 1;
+}
+
 /* 1 = address chosen. */
 static int browse(char *address, int cap)
 {
     LanScan *scan = lan_scan_open();
     Form f;
+    LanRoom rooms[MAX_ROOMS];
     int chosen = 0;
     memset(&f, 0, sizeof f);
     while (!app.quit && !chosen) {
-        LanRoom rooms[MAX_ROOMS];
+        uint32_t marked = 0;
         Key k;
         Row *sel;
         int n = 0, x;
         Rect in = app_dialog("Join a Wi-Fi game", 66, 17), list = in;
+        sel = form_selected(&f);
+        if (sel && sel->id <= MAX_ROOMS)
+            marked = rooms[sel->id - 1].id;
         if (scan) {
             lan_scan_poll(scan);
             n = lan_scan_list(scan, rooms, MAX_ROOMS);
         }
         browse_rows(&f, rooms, n);
+        if (marked)
+            keep_mark(&f, marked, rooms, n);
         list.y += 2;
         list.h = MAX_ROOMS + 2;
         scr_textf(in.x, in.y, app.t->dim, app.t->panel, 0, "%s%.*s",
