@@ -116,6 +116,17 @@ token back. The exact number is needed to reach the centre.
 
 Every rule, and 2 v 2 teams, can be set separately before a game.
 
+Some details:
+
+- A block stops opponents on every square, with one exception: a token may
+  always come out onto its own start square.
+- When a colour must capture before going home, its tokens go around again
+  until it does, and it cannot form blocks before that.
+- When fewer than four tokens are needed, the remaining tokens of a finished
+  colour stay on the board. They can be captured but form no blocks.
+- In a team game, partners never capture or block each other. Whoever is done
+  rolls for the partner, and the team wins when both are done.
+
 ## Command line
 
 ```

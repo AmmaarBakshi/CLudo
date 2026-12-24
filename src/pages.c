@@ -164,7 +164,7 @@ static const HelpPage help_pages[] = {
      {"Quick: one token starts on the board, a 1 also releases and two "
       "tokens home are enough.",
       "Master: your home column stays closed until you have captured a token. "
-      "Until then your tokens go around again.",
+      "Until then your tokens go around again and cannot form blocks.",
       "Teams: Red and Yellow play against Green and Blue. Partners never "
       "capture each other. When your tokens are home, you roll for your "
       "partner.",
