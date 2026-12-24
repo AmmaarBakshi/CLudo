@@ -22,6 +22,8 @@ make -j4 test      # every test program
 make debug         # with AddressSanitizer and UBSan (Linux, macOS)
 ```
 
+`build/test_e2e 5` runs a single end-to-end test, here number 5.
+
 Each `tests/test_*.c` file is a program of its own and is picked up
 automatically. A change in behaviour needs a test. For a change to the
 screens, please attach a screenshot to the pull request.
