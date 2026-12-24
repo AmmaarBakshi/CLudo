@@ -477,6 +477,9 @@ static void client_event(Match *m, const LanEvent *ev, uint64_t now)
     switch (ev->type) {
     case LAN_WELCOME:
         adopt_client(m, m->client);
+        /* The game may have ended while we were away. */
+        if (!lan_client_lobby(m->client)->playing)
+            m->link = LINK_ENDED;
         break;
     case LAN_LOBBY:
         remember_seats(m);
