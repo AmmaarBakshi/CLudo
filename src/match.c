@@ -267,6 +267,12 @@ int match_is_mine(const Match *m, int seat)
 int match_is_lan(const Match *m)  { return m->kind != AT_LOCAL; }
 int match_is_host(const Match *m) { return m->kind == AT_HOST; }
 MatchLink match_link(const Match *m) { return m->link; }
+int match_lobby_calls(const Match *m)
+{
+    return m->client && m->link == LINK_ENDED &&
+           lan_client_state(m->client) != LAN_IN_LOBBY;
+}
+
 const char *match_link_text(const Match *m) { return m->link_text; }
 
 int match_actor(const Match *m)

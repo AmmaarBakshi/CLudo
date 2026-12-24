@@ -89,6 +89,9 @@ void match_chat(Match *m, const char *text);
 int match_seconds_left(const Match *m, uint64_t now); /* -1 = no limit     */
 MatchLink match_link(const Match *m);
 const char *match_link_text(const Match *m);
+/* After LINK_ENDED: the host has already moved on, by starting another game
+ * or by leaving, so the lobby has news for this guest. */
+int match_lobby_calls(const Match *m);
 
 /* 0, or -1 for LAN games and finished ones, which cannot be saved. */
 int match_save(const Match *m, SaveGame *out);

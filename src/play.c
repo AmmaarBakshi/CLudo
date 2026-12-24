@@ -801,7 +801,7 @@ static void next_theme(void)
     app.cfg.theme = (uint8_t)((app.cfg.theme + 1) % theme_count());
     app_apply_config();
     app_toast(app.t->name);
-    config_save(&app.cfg);
+    app_save_config();
 }
 
 static void next_speed(void)
@@ -810,7 +810,7 @@ static void next_speed(void)
                                        "Speed: fast", "Speed: instant"};
     app.cfg.speed = (uint8_t)((app.cfg.speed + 1) % 4);
     app_toast(text[app.cfg.speed]);
-    config_save(&app.cfg);
+    app_save_config();
 }
 
 static void char_key(Play *p, uint32_t ch)
@@ -882,6 +882,7 @@ static void record_stats(const Play *p)
 {
     const LudoGame *g = &p->shown;
     Stats *s = &app.stats;
+    Stats fresh;
     int i, mine = 0, me = -1, won;
     PlayMode mode;
     for (i = 0; i < LUDO_SEATS; i++)
@@ -893,6 +894,12 @@ static void record_stats(const Play *p)
     if (me < 0)
         return;
     mode = match_is_lan(p->m) ? MODE_LAN : mine == 1 ? MODE_BOTS : MODE_LOCAL;
+    /* Another copy of the game may have added to them in the meantime. */
+    if (stats_load(&fresh) != 0) {
+        app_toast("The statistics could not be updated");
+        return;
+    }
+    *s = fresh;
     s->played[mode]++;
     /* With several people at one keyboard there is no single "you". */
     if (mode != MODE_LOCAL) {
@@ -909,7 +916,8 @@ static void record_stats(const Play *p)
         if (won && (!s->fastest_win || g->turn_no < s->fastest_win))
             s->fastest_win = g->turn_no;
     }
-    stats_save(s);
+    if (stats_save(s) != 0)
+        app_toast("The statistics could not be saved");
 }
 
 static void draw_result_row(const Play *p, Rect in, int y, int seat, int rank)
@@ -1001,7 +1009,8 @@ static PlayResult show_results(Play *p)
         /* Leave guests some time to read the results. */
         if (match_link(p->m) == LINK_ENDED && !ended_at)
             ended_at = app.now;
-        if (ended_at && app.now - ended_at > 10000)
+        if (ended_at && (app.now - ended_at > 10000 ||
+                         match_lobby_calls(p->m)))
             return PLAY_LOBBY;
         if (!app_step(&k))
             continue;
