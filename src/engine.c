@@ -395,12 +395,13 @@ int ludo_move(LudoGame *g, int token, LudoEvent *ev)
 {
     const LudoRules *r = &g->rules;
     int color, from, to, bonus;
-    if (token < 0 || token >= LUDO_TOKENS || !(ludo_legal(g) >> token & 1u))
+    if (g->phase != LUDO_PH_MOVE)
         return -1;
-
     color = ludo_mover(g);
-    from = g->pos[color][token];
     to = ludo_target(g, color, token, g->die);
+    if (to == ILLEGAL)
+        return -1;
+    from = g->pos[color][token];
 
     memset(ev, 0, sizeof *ev);
     ev->flags = LUDO_EV_MOVE;
