@@ -442,8 +442,10 @@ static const uint16_t pips[7] = {0x000, 0x010, 0x044, 0x054, 0x145, 0x155,
 static void die_body(const Theme *t, int x, int y, int w, int h, Color face)
 {
     int col, row, half, i, j;
-    /* The thickness is shown below the face, so the die looks solid. */
+    /* The thickness is shown below the face, so the die looks solid. A thin
+     * line all around keeps a white die visible on a white panel. */
     double depth = h > 3 ? 1.0 : 0, radius = h > 3 ? 2.2 : 1.4;
+    double line = 0.3, top = h > 3 ? line : 0;
     Color side = face == t->die_face ? t->die_edge
                                      : col_mix(face, BLACK, 38);
 
@@ -457,7 +459,9 @@ static void die_body(const Theme *t, int x, int y, int w, int h, Color face)
                         double u = col + (i + 0.5) / 4;
                         double v = row * 2 + half + (j + 0.5) / 4;
                         outer += in_round_rect(u, v, w, h * 2, radius);
-                        inner += in_round_rect(u, v, w, h * 2 - depth, radius);
+                        inner += in_round_rect(u - line, v - top,
+                                               w - 2 * line,
+                                               h * 2 - depth - top, radius);
                     }
                 px[half] = col_mix(under(x + col, y + row), side,
                                    soften(outer * 100 / 16));
@@ -489,7 +493,9 @@ void ui_die(const Theme *t, int x, int y, int value, int big, Color face)
     int w = big ? 9 : 5, h = big ? 5 : 3, mono = scr_depth() == DEPTH_MONO;
     int step = big ? 2 : 1, top = big ? 1 : 0, i;
     Color body = face == COL_KEEP ? t->die_face : face;
-    Color pip = body == t->die_face ? t->die_pip : col_on(body);
+    /* Leaning towards white pips, the usual look of a coloured die. */
+    Color pip = body == t->die_face ? t->die_pip
+                                    : col_on(col_mix(body, BLACK, 20));
 
     if (value < 0 || value > 6)
         value = 0;
@@ -541,7 +547,7 @@ void ui_confetti(const Theme *t, Rect r, uint64_t now_ms)
         const Cell *cell;
 
         /* Tumbling: the piece catches the light now and then. */
-        c = col_mix(c, WHITE, (int)(25 + 25 * wave(turn * 3)));
+        c = col_mix(c, WHITE, (int)(15 + 15 * wave(turn * 3)));
         cell = scr_at(r.x + x, r.y + y / 2);
         if (y < 0 || !rect_has(r, r.x + x, r.y + y / 2) || !cell ||
             cell->ch != ' ')
